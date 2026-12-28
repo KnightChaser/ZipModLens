@@ -27,7 +27,24 @@ Wpf and Tests reference Core. Core has no UI, dispatcher, game or plugin depende
 
 ## Input limits
 
-Validate offsets using checked arithmetic and remaining lengths before allocation or seeks. Bound actual decompressed reads as well as declared sizes. Prohibit DTDs, external XML resolution, unsafe object activation and typeless deserialization. Bound MessagePack depth, strings, binary fields and collection counts even when skipping values. Reject ambiguous duplicate critical keys. Treat limit violations as explicit incomplete results. T06 must document concrete limits and test both sides of each boundary.
+Validate offsets using checked arithmetic and remaining lengths before allocation or seeks. Bound actual decompressed reads as well as declared sizes. Prohibit DTDs, external XML resolution, unsafe object activation and typeless deserialization. Bound MessagePack depth, strings, binary fields and collection counts even when skipping values. Reject ambiguous duplicate critical keys. Treat limit violations as explicit incomplete results.
+
+Concrete defaults implemented in `ZipModLens.Core.IO.InputLimits` (T06):
+
+| Limit | Default | Purpose |
+|---|---:|---|
+| `MaxManifestBytes` | 4 MiB | Decompressed `manifest.xml` cap |
+| `MaxCsvEntryBytes` | 16 MiB | Decompressed character CSV entry cap |
+| `MaxXmlCharacters` | 4,194,304 | `XmlReaderSettings.MaxCharactersInDocument` |
+| `MaxCardFileBytes` | 128 MiB | Total character card PNG file cap |
+| `MaxEnvelopeStringBytes` | 4 KiB | 7-bit-length UTF-8 envelope strings |
+| `MaxBlockHeaderBytes` | 1 MiB | MessagePack `BlockHeader` directory cap |
+| `MaxKkexBlockBytes` | 64 MiB | MessagePack `KKEx` extended-save block cap |
+| `MaxMessagePackDepth` | 32 | Max nesting depth (including skipped values) |
+| `MaxMessagePackCollectionCount` | 100,000 | Max elements per MessagePack array or map |
+| `MaxMessagePackStringBytes` | 1 MiB | Max bytes per MessagePack string |
+| `MaxMessagePackBinaryBytes` | 16 MiB | Max bytes per MessagePack binary/ext payload |
+| `MaxZipEntries` | 50,000 | Max ZIP central directory entries per archive |
 
 ## Export
 

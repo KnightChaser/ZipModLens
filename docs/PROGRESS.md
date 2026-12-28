@@ -1,6 +1,6 @@
 # Implementation ledger
 
-Phase 0 (T00–T03) is complete and Gate 0 is assessed as **PASS**. Phases 1–5 (T04–T23) are pending explicit user authorization.
+Phase 0 (T00–T03) and Phase 1 (T04–T06) are complete; Gate 0 and Gate 1 are **PASS**. Phases 2–5 (T07–T23) are pending explicit user authorization.
 
 Append one row per attempt. Use Pending, In progress, Blocked or Passed. Record skipped checks explicitly.
 
@@ -12,3 +12,4 @@ Append one row per attempt. Use Pending, In progress, Blocked or Passed. Record 
 | T03 | Passed | Updated `SPEC.md` and `docs/ARCHITECTURE.md` with verified Phase 0 rules; created `docs/PHASE0_REVIEW.md` | Checked SPEC, ARCHITECTURE, FILE_FORMATS, and TESTING for contradictions; Gate 0 = **PASS** | Open owner decisions on `.zip` discovery, symbolic migration categories, and product license | Stop at Phase 0 boundary and await user authorization for Phase 1 |
 | T04 | Passed | Created `.gitignore`, `Directory.Build.props`, `ZipModLens.sln`, `src/ZipModLens.Core`, `src/ZipModLens.Wpf`, `tests/ZipModLens.Core.Tests`, and smoke tests; pinned `MessagePack 3.1.13`, `CommunityToolkit.Mvvm 8.4.0`, `xunit 2.9.3` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (2 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T05 |
 | T05 | Passed | Implemented immutable domain contracts (`ModGuidRules`, `ResourceKey`, `ResourceIdentity`, `Diagnostic`, `ModManifest`, `MigrationHint`, `ListCoverage`, `ModProvider`, `ResourceReference`, `CardDocument`, `FileResult<T>`, `ReferenceDecision`, `ReverseLookupEntry`, `ScanSnapshot`) and unit tests | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (22 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T06 |
+| T06 | Passed | Implemented `InputLimits`, `BoundedInputException`, `CheckedOffset`, `BoundedStreamReader` (bounded read, exact read, 7-bit UTF-8 string, restricted `XmlReader`), `BoundedMessagePackGuard`, boundary unit tests, and documented concrete limits in `docs/ARCHITECTURE.md` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (33 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405; verified Core has zero WPF/MVVM references | None | Stop at Phase 1 boundary (Gate 1 PASS) and await user authorization for Phase 2 |
