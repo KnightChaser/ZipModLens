@@ -48,27 +48,63 @@ public static class ScanCoordinator
 
         var scanId = Guid.NewGuid();
 
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            progress?.Report(new ScanProgress(scanId, "Scanning mods", 0, 0));
+            var modsDone = 0;
+            var modsTotal = 0;
+            var cardsDone = 0;
+            var cardsTotal = 0;
+
+            void ReportCombinedProgress()
+            {
+                if (progress is null)
+                {
+                    return;
+                }
+
+                var mDone = Volatile.Read(ref modsDone);
+                var mTot = Volatile.Read(ref modsTotal);
+                var cDone = Volatile.Read(ref cardsDone);
+                var cTot = Volatile.Read(ref cardsTotal);
+                progress.Report(new ScanProgress(
+                    scanId,
+                    $"Scanning mods ({mDone}/{mTot}) & cards ({cDone}/{cTot})",
+                    mDone + cDone,
+                    mTot + cTot));
+            }
+
+            progress?.Report(new ScanProgress(scanId, "Discovering mods & cards", 0, 0));
+
             var modProgress = progress is null
                 ? null
-                : new Progress<(int Processed, int Total)>(p =>
-                    progress.Report(new ScanProgress(scanId, "Scanning mods", p.Processed, p.Total)));
+                : new DirectProgress<(int Processed, int Total)>(p =>
+                {
+                    Volatile.Write(ref modsDone, p.Processed);
+                    Volatile.Write(ref modsTotal, p.Total);
+                    ReportCombinedProgress();
+                });
 
-            var inventory = ModScanner.ScanDirectory(scope.ModsRoot, activeLimits, modProgress, cancellationToken);
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            progress?.Report(new ScanProgress(scanId, "Scanning cards", 0, 0));
             var cardProgress = progress is null
                 ? null
-                : new Progress<(int Processed, int Total)>(p =>
-                    progress.Report(new ScanProgress(scanId, "Scanning cards", p.Processed, p.Total)));
+                : new DirectProgress<(int Processed, int Total)>(p =>
+                {
+                    Volatile.Write(ref cardsDone, p.Processed);
+                    Volatile.Write(ref cardsTotal, p.Total);
+                    ReportCombinedProgress();
+                });
 
-            var cardScan = CardScanner.ScanDirectory(scope.CardsRoot, activeLimits, cardProgress, cancellationToken);
+            var modTask = Task.Run(
+                () => ModScanner.ScanDirectory(scope.ModsRoot, activeLimits, modProgress, cancellationToken),
+                cancellationToken);
+            var cardTask = Task.Run(
+                () => CardScanner.ScanDirectory(scope.CardsRoot, activeLimits, cardProgress, cancellationToken),
+                cancellationToken);
+
+            await Task.WhenAll(modTask, cardTask).ConfigureAwait(false);
+            var inventory = modTask.Result;
+            var cardScan = cardTask.Result;
 
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -98,5 +134,10 @@ public static class ScanCoordinator
                 ReverseIndex: reverseIndex,
                 ScanDiagnostics: scanDiagnostics);
         }, cancellationToken);
+    }
+
+    private sealed class DirectProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 }

@@ -37,10 +37,11 @@ public static class CardScanner
         var total = discovery.Files.Length;
         var rawResults = new FileResult<CardDocument>[total];
         var processed = 0;
+        long lastReportTick = 0;
 
         var parallelOptions = new ParallelOptions
         {
-            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8),
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 16),
             CancellationToken = cancellationToken
         };
 
@@ -49,7 +50,15 @@ public static class CardScanner
             var file = discovery.Files[i];
             rawResults[i] = ScanSingleCard(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
             var done = Interlocked.Increment(ref processed);
-            progress?.Report((done, total));
+            if (progress is not null)
+            {
+                var now = Environment.TickCount64;
+                var prev = Volatile.Read(ref lastReportTick);
+                if (done == total || (now - prev >= 50 && Interlocked.CompareExchange(ref lastReportTick, now, prev) == prev))
+                {
+                    progress.Report((done, total));
+                }
+            }
         });
 
         var succeeded = 0;
@@ -94,7 +103,9 @@ public static class CardScanner
                 fullPath,
                 FileMode.Open,
                 FileAccess.Read,
-                FileShare.Read);
+                FileShare.Read,
+                bufferSize: 65536,
+                FileOptions.RandomAccess);
 
             return ScanStream(stream, fullPath, relativePath, activeLimits, cancellationToken);
         }

@@ -145,10 +145,31 @@ public static class ResourceListReader
             }
 
             var trimmed = rawLine.Trim();
-            if (!trimmed.Contains(',', StringComparison.Ordinal))
+            var firstComma = trimmed.IndexOf(',');
+            if (firstComma < 0)
             {
                 // Matches upstream Lists.LoadCSV stop condition.
                 break;
+            }
+
+            // Fast zero-allocation path for standard unquoted HS2 CSV rows.
+            if (!trimmed.Contains('"', StringComparison.Ordinal))
+            {
+                var idSpan = trimmed.AsSpan(0, firstComma).Trim();
+                if (!int.TryParse(idSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out var fastSlot))
+                {
+                    csvComplete = false;
+                    diagnostics.Add(new Diagnostic(
+                        DiagnosticCode.MalformedCsvRow,
+                        DiagnosticSeverity.Error,
+                        entrySource,
+                        DiagnosticStage.CsvList,
+                        $"Row at line {lineNumber} is missing a valid integer ID."));
+                    continue;
+                }
+
+                keys.Add(new ResourceKey(categoryNo, fastSlot));
+                continue;
             }
 
             if (!TrySplitCsvLine(trimmed, out var fields, out var hasQuotedComma))

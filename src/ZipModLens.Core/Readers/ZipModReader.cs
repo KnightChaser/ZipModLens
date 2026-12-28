@@ -49,7 +49,9 @@ public static class ZipModReader
                 fullPath,
                 FileMode.Open,
                 FileAccess.Read,
-                FileShare.Read);
+                FileShare.Read,
+                bufferSize: 65536,
+                FileOptions.RandomAccess);
 
             return ReadStream(stream, sourcePath, limits, cancellationToken);
         }
@@ -249,7 +251,9 @@ public static class ZipModReader
     }
 
     internal static string NormalizeEntryPath(string rawEntryName) =>
-        rawEntryName.Replace('\\', '/');
+        rawEntryName.Contains('\\', StringComparison.Ordinal)
+            ? rawEntryName.Replace('\\', '/')
+            : rawEntryName;
 
     private static ZipModReadResult Failed(Diagnostic diagnostic) =>
         new(
