@@ -47,6 +47,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _isScanning;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportJsonCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportCsvCommand))]
+    private bool _isExporting;
+
+    [ObservableProperty]
     private string _scanStatusBanner = "No scan run yet.";
 
     [ObservableProperty]
@@ -514,7 +519,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     partial void OnSelectedSeverityFilterChanged(string value) => RefreshFilteredCollections();
 
     [RelayCommand(CanExecute = nameof(CanExport))]
-    private void ExportJson()
+    private async Task ExportJsonAsync()
     {
         var snapshot = DisplayedSnapshot;
         if (snapshot is null)
@@ -536,20 +541,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        IsExporting = true;
         try
         {
             ActionError = null;
-            SnapshotExporter.ExportJson(snapshot, dialog.FileName);
+            ProgressText = $"Exporting JSON: {Path.GetFileName(dialog.FileName)}...";
+            await SnapshotExporter.ExportJsonAsync(snapshot, dialog.FileName);
             ProgressText = $"Exported JSON: {Path.GetFileName(dialog.FileName)}";
+        }
+        catch (OperationCanceledException)
+        {
+            ProgressText = "JSON export cancelled.";
         }
         catch (Exception ex)
         {
             ActionError = $"JSON export failed: {ex.Message}";
         }
+        finally
+        {
+            IsExporting = false;
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanExport))]
-    private void ExportCsv()
+    private async Task ExportCsvAsync()
     {
         var snapshot = DisplayedSnapshot;
         if (snapshot is null)
@@ -571,19 +586,29 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        IsExporting = true;
         try
         {
             ActionError = null;
-            SnapshotExporter.ExportCsv(snapshot, dialog.FileName);
+            ProgressText = $"Exporting CSV: {Path.GetFileName(dialog.FileName)}...";
+            await SnapshotExporter.ExportCsvAsync(snapshot, dialog.FileName);
             ProgressText = $"Exported CSV: {Path.GetFileName(dialog.FileName)}";
+        }
+        catch (OperationCanceledException)
+        {
+            ProgressText = "CSV export cancelled.";
         }
         catch (Exception ex)
         {
             ActionError = $"CSV export failed: {ex.Message}";
         }
+        finally
+        {
+            IsExporting = false;
+        }
     }
 
-    private bool CanExport() => DisplayedSnapshot is not null;
+    private bool CanExport() => DisplayedSnapshot is not null && !IsExporting;
 
     protected virtual void RefreshFilteredCollections()
     {

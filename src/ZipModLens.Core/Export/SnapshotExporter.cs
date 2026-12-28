@@ -41,14 +41,86 @@ public static class SnapshotExporter
 
     /// <summary>
     /// Exports <paramref name="snapshot"/> as deterministic JSON under <c>schemaVersion = 1</c>,
-    /// preserving raw string values without CSV formula escaping.
+    /// streaming directly to a temporary file before atomic commit.
     /// </summary>
     public static void ExportJson(ScanSnapshot snapshot, string outputPath)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         EnsureOutsideInputTrees(outputPath, snapshot.Scope);
 
-        var payload = new
+        var payload = BuildJsonPayload(snapshot);
+        WriteAtomicFile(outputPath, tempStream =>
+        {
+            JsonSerializer.Serialize(tempStream, payload, JsonOptions);
+        });
+    }
+
+    /// <summary>
+    /// Asynchronously exports <paramref name="snapshot"/> as deterministic JSON via streaming serialization
+    /// to a temporary file before atomic commit, preserving any existing destination file on cancellation or failure.
+    /// </summary>
+    public static async Task ExportJsonAsync(
+        ScanSnapshot snapshot,
+        string outputPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        EnsureOutsideInputTrees(outputPath, snapshot.Scope);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var payload = BuildJsonPayload(snapshot);
+        await WriteAtomicFileAsync(
+            outputPath,
+            async (tempStream, ct) =>
+            {
+                await JsonSerializer.SerializeAsync(tempStream, payload, JsonOptions, ct).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Exports <paramref name="snapshot"/> as deterministic UTF-8 CSV with quoted fields,
+    /// streaming rows incrementally to a temporary file before atomic commit.
+    /// </summary>
+    public static void ExportCsv(ScanSnapshot snapshot, string outputPath)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        EnsureOutsideInputTrees(outputPath, snapshot.Scope);
+
+        WriteAtomicFile(outputPath, tempStream =>
+        {
+            using var writer = new StreamWriter(tempStream, Utf8NoBom, bufferSize: 65536, leaveOpen: true);
+            WriteCsvRowsSync(writer, snapshot);
+            writer.Flush();
+        });
+    }
+
+    /// <summary>
+    /// Asynchronously streams <paramref name="snapshot"/> as deterministic UTF-8 CSV to a temporary file
+    /// before atomic commit, preserving any existing destination file on cancellation or failure.
+    /// </summary>
+    public static async Task ExportCsvAsync(
+        ScanSnapshot snapshot,
+        string outputPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        EnsureOutsideInputTrees(outputPath, snapshot.Scope);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await WriteAtomicFileAsync(
+            outputPath,
+            async (tempStream, ct) =>
+            {
+                await using var writer = new StreamWriter(tempStream, Utf8NoBom, bufferSize: 65536, leaveOpen: true);
+                await WriteCsvRowsAsync(writer, snapshot, ct).ConfigureAwait(false);
+                await writer.FlushAsync(ct).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static object BuildJsonPayload(ScanSnapshot snapshot) =>
+        new
         {
             schemaVersion = JsonSchemaVersion,
             scanId = snapshot.ScanId,
@@ -65,32 +137,17 @@ public static class SnapshotExporter
             scanDiagnostics = snapshot.ScanDiagnostics
         };
 
-        var json = JsonSerializer.Serialize(payload, JsonOptions);
-        WriteAtomicUtf8(outputPath, json);
-    }
-
-    /// <summary>
-    /// Exports <paramref name="snapshot"/> as deterministic UTF-8 CSV with quoted fields,
-    /// one row per reference plus diagnostic-only rows for failed files, and neutralized formula prefixes.
-    /// </summary>
-    public static void ExportCsv(ScanSnapshot snapshot, string outputPath)
+    private static void WriteCsvRowsSync(TextWriter writer, ScanSnapshot snapshot)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        EnsureOutsideInputTrees(outputPath, snapshot.Scope);
-
-        var sb = new StringBuilder();
-        sb.AppendLine("scanState,cardPath,modId,categoryNo,slot,property,outcome,providerPath,diagnosticCode");
+        var lineBuffer = new StringBuilder(256);
+        writer.WriteLine("scanState,cardPath,modId,categoryNo,slot,property,outcome,providerPath,diagnosticCode");
 
         var scanState = snapshot.CompletionState.ToString();
 
-        // 1. One row per reference decision (already deterministically sorted)
         foreach (var d in snapshot.Decisions)
         {
-            var providerPath = string.Join("; ", d.EvidenceProviderPaths);
-            var diagnosticCode = string.Join("; ", d.DiagnosticCodes);
-
-            AppendCsvRow(
-                sb,
+            FormatCsvRow(
+                lineBuffer,
                 scanState,
                 d.CardRelativePath,
                 d.Reference.RawModId,
@@ -98,19 +155,19 @@ public static class SnapshotExporter
                 d.Reference.Slot.ToString(CultureInfo.InvariantCulture),
                 d.Reference.Property ?? string.Empty,
                 d.Outcome.ToString(),
-                providerPath,
-                diagnosticCode);
+                string.Join("; ", d.EvidenceProviderPaths),
+                string.Join("; ", d.DiagnosticCodes));
+            writer.WriteLine(lineBuffer);
         }
 
-        // 2. Diagnostic-only rows for failed card files (sorted deterministically)
         foreach (var failedCard in snapshot.CardFiles
             .Where(static f => f.Status == FileResultStatus.Failed)
             .OrderBy(static f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static f => f.RelativePath, StringComparer.Ordinal))
         {
             var codes = string.Join("; ", failedCard.Diagnostics.Select(static d => d.Code.ToString()).Distinct());
-            AppendCsvRow(
-                sb,
+            FormatCsvRow(
+                lineBuffer,
                 scanState,
                 failedCard.RelativePath,
                 string.Empty,
@@ -120,17 +177,17 @@ public static class SnapshotExporter
                 "CardFailed",
                 string.Empty,
                 codes);
+            writer.WriteLine(lineBuffer);
         }
 
-        // 3. Diagnostic-only rows for failed mod files (sorted deterministically)
         foreach (var failedMod in snapshot.ModFiles
             .Where(static f => f.Status == FileResultStatus.Failed)
             .OrderBy(static f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static f => f.RelativePath, StringComparer.Ordinal))
         {
             var codes = string.Join("; ", failedMod.Diagnostics.Select(static d => d.Code.ToString()).Distinct());
-            AppendCsvRow(
-                sb,
+            FormatCsvRow(
+                lineBuffer,
                 scanState,
                 string.Empty,
                 string.Empty,
@@ -140,9 +197,9 @@ public static class SnapshotExporter
                 "ModFailed",
                 failedMod.RelativePath,
                 codes);
+            writer.WriteLine(lineBuffer);
         }
 
-        // 4. Diagnostic-only rows for succeeded mods with incomplete resource list coverage (sorted deterministically)
         foreach (var incompleteMod in snapshot.ModFiles
             .Where(static f => f.Status == FileResultStatus.Succeeded && f.Value is { Coverage.OverallState: not CategoryCoverageState.Complete })
             .OrderBy(static f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
@@ -152,8 +209,8 @@ public static class SnapshotExporter
                 .Select(static d => d.Code.ToString())
                 .Append(nameof(DiagnosticCode.IncompleteListCoverage))
                 .Distinct());
-            AppendCsvRow(
-                sb,
+            FormatCsvRow(
+                lineBuffer,
                 scanState,
                 string.Empty,
                 incompleteMod.Value!.Manifest.RawGuid,
@@ -163,9 +220,99 @@ public static class SnapshotExporter
                 "ModIncompleteCoverage",
                 incompleteMod.RelativePath,
                 codes);
+            writer.WriteLine(lineBuffer);
+        }
+    }
+
+    private static async Task WriteCsvRowsAsync(StreamWriter writer, ScanSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        var lineBuffer = new StringBuilder(256);
+        await writer.WriteLineAsync("scanState,cardPath,modId,categoryNo,slot,property,outcome,providerPath,diagnosticCode".AsMemory(), cancellationToken).ConfigureAwait(false);
+
+        var scanState = snapshot.CompletionState.ToString();
+
+        foreach (var d in snapshot.Decisions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FormatCsvRow(
+                lineBuffer,
+                scanState,
+                d.CardRelativePath,
+                d.Reference.RawModId,
+                d.Reference.CategoryNo.ToString(CultureInfo.InvariantCulture),
+                d.Reference.Slot.ToString(CultureInfo.InvariantCulture),
+                d.Reference.Property ?? string.Empty,
+                d.Outcome.ToString(),
+                string.Join("; ", d.EvidenceProviderPaths),
+                string.Join("; ", d.DiagnosticCodes));
+            await writer.WriteLineAsync(lineBuffer, cancellationToken).ConfigureAwait(false);
         }
 
-        WriteAtomicUtf8(outputPath, sb.ToString());
+        foreach (var failedCard in snapshot.CardFiles
+            .Where(static f => f.Status == FileResultStatus.Failed)
+            .OrderBy(static f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static f => f.RelativePath, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var codes = string.Join("; ", failedCard.Diagnostics.Select(static d => d.Code.ToString()).Distinct());
+            FormatCsvRow(
+                lineBuffer,
+                scanState,
+                failedCard.RelativePath,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                "CardFailed",
+                string.Empty,
+                codes);
+            await writer.WriteLineAsync(lineBuffer, cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var failedMod in snapshot.ModFiles
+            .Where(static f => f.Status == FileResultStatus.Failed)
+            .OrderBy(static f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static f => f.RelativePath, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var codes = string.Join("; ", failedMod.Diagnostics.Select(static d => d.Code.ToString()).Distinct());
+            FormatCsvRow(
+                lineBuffer,
+                scanState,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                "ModFailed",
+                failedMod.RelativePath,
+                codes);
+            await writer.WriteLineAsync(lineBuffer, cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var incompleteMod in snapshot.ModFiles
+            .Where(static f => f.Status == FileResultStatus.Succeeded && f.Value is { Coverage.OverallState: not CategoryCoverageState.Complete })
+            .OrderBy(static f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static f => f.RelativePath, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var codes = string.Join("; ", incompleteMod.Diagnostics
+                .Select(static d => d.Code.ToString())
+                .Append(nameof(DiagnosticCode.IncompleteListCoverage))
+                .Distinct());
+            FormatCsvRow(
+                lineBuffer,
+                scanState,
+                string.Empty,
+                incompleteMod.Value!.Manifest.RawGuid,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                "ModIncompleteCoverage",
+                incompleteMod.RelativePath,
+                codes);
+            await writer.WriteLineAsync(lineBuffer, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -188,8 +335,9 @@ public static class SnapshotExporter
         return value;
     }
 
-    private static void AppendCsvRow(StringBuilder sb, params string[] fields)
+    private static void FormatCsvRow(StringBuilder sb, params string[] fields)
     {
+        sb.Clear();
         for (var i = 0; i < fields.Length; i++)
         {
             if (i > 0)
@@ -202,11 +350,9 @@ public static class SnapshotExporter
             sb.Append(safe.Replace("\"", "\"\"", StringComparison.Ordinal));
             sb.Append('"');
         }
-
-        sb.AppendLine();
     }
 
-    private static void WriteAtomicUtf8(string outputPath, string content)
+    private static void WriteAtomicFile(string outputPath, Action<Stream> writeBody)
     {
         var fullOutput = Path.GetFullPath(outputPath);
         var directory = Path.GetDirectoryName(fullOutput)
@@ -217,24 +363,69 @@ public static class SnapshotExporter
 
         try
         {
-            File.WriteAllText(tempPath, content, Utf8NoBom);
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 65536, FileOptions.SequentialScan))
+            {
+                writeBody(stream);
+                stream.Flush();
+            }
+
             File.Move(tempPath, fullOutput, overwrite: true);
         }
         catch
         {
-            if (File.Exists(tempPath))
+            TryDeleteTempFile(tempPath);
+            throw;
+        }
+    }
+
+    private static async Task WriteAtomicFileAsync(
+        string outputPath,
+        Func<Stream, CancellationToken, Task> writeBodyAsync,
+        CancellationToken cancellationToken)
+    {
+        var fullOutput = Path.GetFullPath(outputPath);
+        var directory = Path.GetDirectoryName(fullOutput)
+            ?? throw new InvalidOperationException("Export path must include a directory.");
+
+        Directory.CreateDirectory(directory);
+        var tempPath = Path.Combine(directory, $".{Path.GetFileName(fullOutput)}.{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            await using (var stream = new FileStream(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 65536,
+                FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                try
-                {
-                    File.Delete(tempPath);
-                }
-                catch
-                {
-                    // Best-effort cleanup.
-                }
+                await writeBodyAsync(stream, cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(tempPath, fullOutput, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteTempFile(tempPath);
             throw;
+        }
+    }
+
+    private static void TryDeleteTempFile(string tempPath)
+    {
+        if (File.Exists(tempPath))
+        {
+            try
+            {
+                File.Delete(tempPath);
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
         }
     }
 
