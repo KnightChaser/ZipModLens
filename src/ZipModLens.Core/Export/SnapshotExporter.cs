@@ -54,6 +54,7 @@ public static class SnapshotExporter
             scanId = snapshot.ScanId,
             completedAtUtc = snapshot.CompletedAtUtc,
             completionState = snapshot.CompletionState,
+            completeness = snapshot.Completeness,
             scope = snapshot.Scope,
             modFileCounts = snapshot.ModFileCounts,
             cardFileCounts = snapshot.CardFileCounts,
@@ -138,6 +139,29 @@ public static class SnapshotExporter
                 string.Empty,
                 "ModFailed",
                 failedMod.RelativePath,
+                codes);
+        }
+
+        // 4. Diagnostic-only rows for succeeded mods with incomplete resource list coverage (sorted deterministically)
+        foreach (var incompleteMod in snapshot.ModFiles
+            .Where(static f => f.Status == FileResultStatus.Succeeded && f.Value is { Coverage.OverallState: not CategoryCoverageState.Complete })
+            .OrderBy(static f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static f => f.RelativePath, StringComparer.Ordinal))
+        {
+            var codes = string.Join("; ", incompleteMod.Diagnostics
+                .Select(static d => d.Code.ToString())
+                .Append(nameof(DiagnosticCode.IncompleteListCoverage))
+                .Distinct());
+            AppendCsvRow(
+                sb,
+                scanState,
+                string.Empty,
+                incompleteMod.Value!.Manifest.RawGuid,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                "ModIncompleteCoverage",
+                incompleteMod.RelativePath,
                 codes);
         }
 

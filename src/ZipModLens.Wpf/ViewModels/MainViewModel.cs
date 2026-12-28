@@ -337,7 +337,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 ScanCompletionState.Completed =>
                     $"Completed at {outcome.Snapshot.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} — {outcome.Snapshot.ModFileCounts.Succeeded} mod(s), {outcome.Snapshot.CardFileCounts.Succeeded} card(s), {outcome.Snapshot.Decisions.Length} reference(s).",
                 ScanCompletionState.Partial =>
-                    $"PARTIAL scan at {outcome.Snapshot.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} — some files or directories failed; negative results may be indeterminate.",
+                    outcome.Snapshot.Completeness is { IncompleteResourceCoverageArchiveCount: > 0 } comp
+                        ? $"PARTIAL scan at {outcome.Snapshot.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} — {comp.IncompleteResourceCoverageArchiveCount} archive(s) have incomplete resource coverage; negative results may be indeterminate."
+                        : $"PARTIAL scan at {outcome.Snapshot.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} — some files or directories failed; negative results may be indeterminate.",
                 _ => "Scan cancelled."
             };
             ProgressText = string.Empty;

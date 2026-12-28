@@ -84,6 +84,15 @@ public readonly record struct FileCounts(
     int Failed);
 
 /// <summary>
+/// Explicit separation of provider discovery, resource coverage, and card discovery completeness.
+/// </summary>
+public sealed record ScanCompleteness(
+    bool IsProviderDiscoveryComplete,
+    bool IsResourceCoverageComplete,
+    bool IsCardDiscoveryComplete,
+    int IncompleteResourceCoverageArchiveCount);
+
+/// <summary>
 /// Immutable snapshot published for UI rendering and deterministic export.
 /// Never retains open file handles or streams.
 /// </summary>
@@ -98,4 +107,5 @@ public sealed record ScanSnapshot(
     ImmutableArray<FileResult<CardDocument>> CardFiles,
     ImmutableArray<ReferenceDecision> Decisions,
     ImmutableArray<ReverseLookupEntry> ReverseIndex,
-    ImmutableArray<Diagnostic> ScanDiagnostics);
+    ImmutableArray<Diagnostic> ScanDiagnostics,
+    ScanCompleteness? Completeness = null);

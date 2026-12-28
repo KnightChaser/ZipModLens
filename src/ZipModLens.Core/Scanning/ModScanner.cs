@@ -27,6 +27,7 @@ public sealed class ModInventory
 
         var providerGroups = new Dictionary<string, List<ModProvider>>(ModGuidRules.Comparer);
         var migrationGroups = new Dictionary<string, List<(ModProvider, MigrationHint)>>(ModGuidRules.Comparer);
+        var incompleteResourceCoverageArchiveCount = 0;
 
         foreach (var file in files)
         {
@@ -36,6 +37,11 @@ public sealed class ModInventory
             }
 
             var provider = file.Value;
+            if (provider.Coverage.OverallState != CategoryCoverageState.Complete)
+            {
+                incompleteResourceCoverageArchiveCount++;
+            }
+
             var guid = provider.Manifest.NormalizedGuid;
             if (!providerGroups.TryGetValue(guid, out var list))
             {
@@ -69,6 +75,9 @@ public sealed class ModInventory
             static kv => kv.Key,
             static kv => kv.Value.ToImmutableArray(),
             ModGuidRules.Comparer);
+
+        IncompleteResourceCoverageArchiveCount = incompleteResourceCoverageArchiveCount;
+        IsResourceCoverageComplete = isProviderDiscoveryComplete && incompleteResourceCoverageArchiveCount == 0;
     }
 
     public ImmutableArray<FileResult<ModProvider>> Files { get; }
@@ -80,6 +89,17 @@ public sealed class ModInventory
     /// and scanning was not cancelled.
     /// </summary>
     public bool IsProviderDiscoveryComplete { get; }
+
+    /// <summary>
+    /// <see langword="true"/> only when provider discovery is complete and every succeeded provider
+    /// has complete character CSV resource list coverage.
+    /// </summary>
+    public bool IsResourceCoverageComplete { get; }
+
+    /// <summary>
+    /// Number of succeeded mod archives whose character CSV resource list coverage is incomplete or unknown.
+    /// </summary>
+    public int IncompleteResourceCoverageArchiveCount { get; }
 
     public ImmutableArray<Diagnostic> DiscoveryDiagnostics { get; }
 

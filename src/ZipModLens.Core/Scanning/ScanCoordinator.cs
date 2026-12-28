@@ -113,9 +113,15 @@ public static class ScanCoordinator
             var reverseIndex = ReverseLookupBuilder.Build(decisions);
 
             var scanDiagnostics = inventory.DiscoveryDiagnostics.AddRange(cardScan.DiscoveryDiagnostics);
-            var isFullyComplete = inventory.IsProviderDiscoveryComplete
-                && cardScan.IsDiscoveryComplete
-                && cardScan.Counts.Failed == 0;
+            var completeness = new ScanCompleteness(
+                IsProviderDiscoveryComplete: inventory.IsProviderDiscoveryComplete,
+                IsResourceCoverageComplete: inventory.IsResourceCoverageComplete,
+                IsCardDiscoveryComplete: cardScan.IsDiscoveryComplete && cardScan.Counts.Failed == 0,
+                IncompleteResourceCoverageArchiveCount: inventory.IncompleteResourceCoverageArchiveCount);
+
+            var isFullyComplete = completeness.IsProviderDiscoveryComplete
+                && completeness.IsResourceCoverageComplete
+                && completeness.IsCardDiscoveryComplete;
 
             var completionState = isFullyComplete
                 ? ScanCompletionState.Completed
@@ -132,7 +138,8 @@ public static class ScanCoordinator
                 CardFiles: cardScan.Files,
                 Decisions: decisions,
                 ReverseIndex: reverseIndex,
-                ScanDiagnostics: scanDiagnostics);
+                ScanDiagnostics: scanDiagnostics,
+                Completeness: completeness);
         }, cancellationToken);
     }
 

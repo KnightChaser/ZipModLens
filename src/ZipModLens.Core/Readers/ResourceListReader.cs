@@ -35,15 +35,24 @@ public static class ResourceListReader
         var categoryStates = new Dictionary<int, CategoryCoverageState>();
         var diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
         var overallIncomplete = hasUpstreamCsvReadFailure;
+        var hasUnknownCategoryFailure = hasUpstreamCsvReadFailure;
+        var applicableCsvCount = hasUpstreamCsvReadFailure ? 1 : 0;
+        var failedCsvCount = hasUpstreamCsvReadFailure ? 1 : 0;
 
         foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            applicableCsvCount++;
             var entrySource = $"{archiveSourcePath}!/{entry.NormalizedPath}";
 
-            if (!TryParseSingleCsv(entry.Bytes, entrySource, keys, categoryStates, diagnostics, cancellationToken))
+            if (!TryParseSingleCsv(entry.Bytes, entrySource, keys, categoryStates, diagnostics, out var unknownCategoryFailure, cancellationToken))
             {
                 overallIncomplete = true;
+                failedCsvCount++;
+                if (unknownCategoryFailure)
+                {
+                    hasUnknownCategoryFailure = true;
+                }
             }
         }
 
@@ -51,7 +60,12 @@ public static class ResourceListReader
             ? CategoryCoverageState.Incomplete
             : CategoryCoverageState.Complete;
 
-        var coverage = new ListCoverage(overallState, categoryStates.ToImmutableDictionary());
+        var coverage = new ListCoverage(
+            overallState,
+            categoryStates.ToImmutableDictionary(),
+            hasUnknownCategoryFailure,
+            applicableCsvCount,
+            failedCsvCount);
         return new ResourceListReadResult(keys.ToImmutable(), coverage, diagnostics.ToImmutable());
     }
 
@@ -61,8 +75,10 @@ public static class ResourceListReader
         ImmutableHashSet<ResourceKey>.Builder keys,
         Dictionary<int, CategoryCoverageState> categoryStates,
         ImmutableArray<Diagnostic>.Builder diagnostics,
+        out bool unknownCategoryFailure,
         CancellationToken cancellationToken)
     {
+        unknownCategoryFailure = false;
         using var ms = new MemoryStream(csvBytes, writable: false);
         using var reader = new StreamReader(ms, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
 
@@ -73,6 +89,7 @@ public static class ResourceListReader
 
         if (row1 is null || row2 is null || row3 is null || row4 is null)
         {
+            unknownCategoryFailure = true;
             diagnostics.Add(new Diagnostic(
                 DiagnosticCode.UnexpectedCsvLayout,
                 DiagnosticSeverity.Error,
@@ -85,6 +102,7 @@ public static class ResourceListReader
         var categoryRaw = row1.Split(',')[0].Trim();
         if (!int.TryParse(categoryRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var categoryNo))
         {
+            unknownCategoryFailure = true;
             diagnostics.Add(new Diagnostic(
                 DiagnosticCode.UnexpectedCsvLayout,
                 DiagnosticSeverity.Error,

@@ -93,11 +93,15 @@ public enum CategoryCoverageState
 
 /// <summary>
 /// Immutable record of character CSV list coverage for a mod provider.
-/// Explicitly distinguishes unknown coverage from a completely inspected empty list.
+/// Explicitly distinguishes unknown coverage, zero applicable CSVs, known-category failures,
+/// and unknown-category CSV failures.
 /// </summary>
 public sealed record ListCoverage(
     CategoryCoverageState OverallState,
-    ImmutableDictionary<int, CategoryCoverageState> CategoryStates)
+    ImmutableDictionary<int, CategoryCoverageState> CategoryStates,
+    bool HasUnknownCategoryFailure = false,
+    int ApplicableCsvCount = 0,
+    int FailedCsvCount = 0)
 {
     /// <summary>
     /// Coverage instance representing an uninspected or unknown list state.
@@ -111,13 +115,23 @@ public sealed record ListCoverage(
     /// </summary>
     public static ListCoverage CompleteEmpty { get; } = new(
         CategoryCoverageState.Complete,
-        ImmutableDictionary<int, CategoryCoverageState>.Empty);
+        ImmutableDictionary<int, CategoryCoverageState>.Empty,
+        HasUnknownCategoryFailure: false,
+        ApplicableCsvCount: 0,
+        FailedCsvCount: 0);
 
     /// <summary>
     /// Evaluates the effective coverage state for a specific category number.
+    /// If any CSV failed before its category could be identified (e.g. decompression or row-1 header failure),
+    /// every category is conservatively reported as <see cref="CategoryCoverageState.Incomplete"/>.
     /// </summary>
     public CategoryCoverageState GetCategoryCoverage(int categoryNo)
     {
+        if (HasUnknownCategoryFailure)
+        {
+            return CategoryCoverageState.Incomplete;
+        }
+
         if (CategoryStates.TryGetValue(categoryNo, out var specificState))
         {
             return specificState;
