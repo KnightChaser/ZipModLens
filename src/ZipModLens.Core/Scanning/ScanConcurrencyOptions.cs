@@ -26,9 +26,12 @@ public sealed record ScanConcurrencyOptions(
 
     public static ScanConcurrencyOptions CreateDefault()
     {
-        var total = Math.Clamp(Environment.ProcessorCount, 2, 12);
-        var mod = Math.Clamp(Environment.ProcessorCount, 2, 8);
-        var card = Math.Clamp(Math.Max(1, Environment.ProcessorCount / 2), 1, 8);
+        // Selected from TASK-11 benchmarks on 6,729 zipmods + 1,338 cards:
+        // Config D (4 mod / 4 card / 8 total, Concurrent) achieved ~3.1x speedup over sequential 1/1
+        // with lowest CPU time, low variance, and bounded memory without the 32-worker working-set spike.
+        var total = Math.Clamp(Environment.ProcessorCount, 2, 8);
+        var mod = Math.Clamp(Environment.ProcessorCount, 1, 4);
+        var card = Math.Clamp(Environment.ProcessorCount, 1, 4);
         return new ScanConcurrencyOptions(total, mod, card, ScanSchedulingMode.Concurrent);
     }
 
