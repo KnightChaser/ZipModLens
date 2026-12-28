@@ -2,18 +2,43 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{Binding WindowTitle}"
-        Height="760"
-        Width="1220"
-        MinHeight="560"
-        MinWidth="900">
+        Height="780"
+        Width="1280"
+        MinHeight="580"
+        MinWidth="960">
+    <Window.Resources>
+        <Style x:Key="SummaryCardStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="#D0D7DE" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="Margin" Value="0,0,10,10" />
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="MinWidth" Value="210" />
+        </Style>
+        <Style x:Key="ReadOnlyGridStyle" TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False" />
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="CanUserAddRows" Value="False" />
+            <Setter Property="CanUserDeleteRows" Value="False" />
+            <Setter Property="CanUserSortColumns" Value="True" />
+            <Setter Property="SelectionMode" Value="Single" />
+            <Setter Property="GridLinesVisibility" Value="Horizontal" />
+            <Setter Property="EnableRowVirtualization" Value="True" />
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+            <Setter Property="AlternatingRowBackground" Value="#F6F8FA" />
+        </Style>
+    </Window.Resources>
+
     <DockPanel Margin="12">
-        <!-- Root selection & validation header -->
+        <!-- Root selection & scan actions -->
         <Border DockPanel.Dock="Top"
                 BorderBrush="#D0D7DE"
                 BorderThickness="1"
                 CornerRadius="6"
                 Padding="12"
-                Margin="0,0,0,10"
+                Margin="0,0,0,8"
                 Background="#F6F8FA">
             <Grid>
                 <Grid.RowDefinitions>
@@ -65,16 +90,260 @@
             </DockPanel>
         </Border>
 
-        <!-- Primary 6-section navigation -->
+        <!-- Separate ScanError & dismissible ActionError banners -->
+        <Border DockPanel.Dock="Top" BorderBrush="#CF222E" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8" Background="#FFEBE9">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ScanError}" Value="{x:Null}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <TextBlock Text="{Binding ScanError}" Foreground="#A40E26" TextWrapping="Wrap" />
+        </Border>
+
+        <Border DockPanel.Dock="Top" BorderBrush="#9A6700" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8" Background="#FFF8C5">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ActionError}" Value="{x:Null}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissActionErrorCommand}" Padding="8,2" Margin="8,0,0,0" />
+                <TextBlock Text="{Binding ActionError}" Foreground="#6F4B00" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
+        </Border>
+
+        <!-- Six primary views -->
         <TabControl SelectedIndex="{Binding SelectedTabIndex}">
+            <!-- 1. Overview -->
             <TabItem Header="Overview">
-                <TextBlock Text="Run a scan to inspect HS2 DX mod and card dependency evidence." Margin="16" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="Scan Summary (Static Evidence Only)" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
+                        <WrapPanel>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Scan State" Foreground="#57606A" />
+                                    <TextBlock Text="{Binding OverviewCompletionState}" FontSize="20" FontWeight="Bold" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Mod Archives (.zipmod)" Foreground="#57606A" />
+                                    <TextBlock Margin="0,4,0,0">
+                                        <Run Text="Attempted: " /><Run Text="{Binding ModAttempted}" FontWeight="SemiBold" />
+                                        <Run Text=" | Succeeded: " /><Run Text="{Binding ModSucceeded}" FontWeight="SemiBold" />
+                                    </TextBlock>
+                                    <TextBlock>
+                                        <Run Text="Skipped: " /><Run Text="{Binding ModSkipped}" />
+                                        <Run Text=" | Failed: " /><Run Text="{Binding ModFailed}" FontWeight="SemiBold" Foreground="#CF222E" />
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Character Cards (.png)" Foreground="#57606A" />
+                                    <TextBlock Margin="0,4,0,0">
+                                        <Run Text="Attempted: " /><Run Text="{Binding CardAttempted}" FontWeight="SemiBold" />
+                                        <Run Text=" | Succeeded: " /><Run Text="{Binding CardSucceeded}" FontWeight="SemiBold" />
+                                    </TextBlock>
+                                    <TextBlock>
+                                        <Run Text="Skipped: " /><Run Text="{Binding CardSkipped}" />
+                                        <Run Text=" | Failed: " /><Run Text="{Binding CardFailed}" FontWeight="SemiBold" Foreground="#CF222E" />
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="UAR References" Foreground="#57606A" />
+                                    <TextBlock Margin="0,4,0,0">
+                                        <Run Text="Distinct GUIDs: " /><Run Text="{Binding DistinctReferencedGuids}" FontWeight="Bold" />
+                                    </TextBlock>
+                                    <TextBlock>
+                                        <Run Text="Raw References: " /><Run Text="{Binding TotalUarReferences}" FontWeight="SemiBold" />
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                        </WrapPanel>
+
+                        <TextBlock Text="Reference Outcomes" FontSize="15" FontWeight="SemiBold" Margin="0,12,0,8" />
+                        <WrapPanel>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Resolved" Foreground="#1A7F37" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding ResolvedCount}" FontSize="20" FontWeight="Bold" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="MissingMod" Foreground="#CF222E" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding MissingModCount}" FontSize="20" FontWeight="Bold" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="MissingResource" Foreground="#CF222E" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding MissingResourceCount}" FontSize="20" FontWeight="Bold" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="IncompatibleGame" Foreground="#9A6700" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding IncompatibleGameCount}" FontSize="20" FontWeight="Bold" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="MigrationCandidate" Foreground="#0969DA" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding MigrationCandidateCount}" FontSize="20" FontWeight="Bold" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SummaryCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Indeterminate" Foreground="#57606A" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding IndeterminateCount}" FontSize="20" FontWeight="Bold" />
+                                </StackPanel>
+                            </Border>
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
-            <TabItem Header="Mod Inventory" />
-            <TabItem Header="Card Details" />
-            <TabItem Header="Dependencies" />
-            <TabItem Header="Reverse Lookup" />
-            <TabItem Header="Diagnostics" />
+
+            <!-- 2. Mod Inventory -->
+            <TabItem Header="Mod Inventory">
+                <DataGrid ItemsSource="{Binding ModRows}" Style="{StaticResource ReadOnlyGridStyle}" Margin="6">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Relative Path" Binding="{Binding RelativePath}" Width="2*" />
+                        <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90" />
+                        <DataGridTextColumn Header="GUID" Binding="{Binding Guid}" Width="2*" />
+                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" />
+                        <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="80" />
+                        <DataGridTextColumn Header="Author" Binding="{Binding Author}" Width="*" />
+                        <DataGridTextColumn Header="Compatibility" Binding="{Binding Compatibility}" Width="120" />
+                        <DataGridTextColumn Header="Keys" Binding="{Binding ResourceKeyCount}" Width="65" />
+                        <DataGridTextColumn Header="Coverage" Binding="{Binding Coverage}" Width="95" />
+                        <DataGridCheckBoxColumn Header="Duplicate" Binding="{Binding IsDuplicateGuid, Mode=OneWay}" Width="75" />
+                        <DataGridTextColumn Header="Diags" Binding="{Binding DiagnosticCount}" Width="60" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+
+            <!-- 3. Card Details -->
+            <TabItem Header="Card Details">
+                <Grid Margin="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="2*" />
+                        <RowDefinition Height="6" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <DataGrid Grid.Row="0" ItemsSource="{Binding CardRows}" SelectedItem="{Binding SelectedCard}" Style="{StaticResource ReadOnlyGridStyle}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Card Path" Binding="{Binding RelativePath}" Width="2*" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90" />
+                            <DataGridTextColumn Header="Origin" Binding="{Binding Origin}" Width="160" />
+                            <DataGridTextColumn Header="UAR Presence" Binding="{Binding UarPresence}" Width="120" />
+                            <DataGridTextColumn Header="References" Binding="{Binding ReferenceCount}" Width="90" />
+                            <DataGridTextColumn Header="Distinct GUIDs" Binding="{Binding DistinctGuidCount}" Width="105" />
+                            <DataGridCheckBoxColumn Header="Complete" Binding="{Binding IsComplete, Mode=OneWay}" Width="80" />
+                            <DataGridTextColumn Header="Diags" Binding="{Binding DiagnosticCount}" Width="65" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="#E1E4E8" />
+
+                    <DockPanel Grid.Row="2">
+                        <TextBlock DockPanel.Dock="Top" Text="Selected Card References" FontWeight="SemiBold" Margin="0,4" />
+                        <DataGrid ItemsSource="{Binding SelectedCardReferences}" Style="{StaticResource ReadOnlyGridStyle}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Mod ID" Binding="{Binding ModId}" Width="2*" />
+                                <DataGridTextColumn Header="Category" Binding="{Binding CategoryNo}" Width="80" />
+                                <DataGridTextColumn Header="Slot" Binding="{Binding Slot}" Width="70" />
+                                <DataGridTextColumn Header="LocalSlot" Binding="{Binding LocalSlot}" Width="90" />
+                                <DataGridTextColumn Header="Property" Binding="{Binding Property}" Width="2*" />
+                                <DataGridTextColumn Header="Outcome" Binding="{Binding Outcome}" Width="130" />
+                                <DataGridTextColumn Header="Explanation" Binding="{Binding Explanation}" Width="3*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- 4. Dependencies -->
+            <TabItem Header="Dependencies">
+                <DataGrid ItemsSource="{Binding DependencyRows}" Style="{StaticResource ReadOnlyGridStyle}" Margin="6">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Card Path" Binding="{Binding CardRelativePath}" Width="2*" />
+                        <DataGridTextColumn Header="Mod ID" Binding="{Binding ModId}" Width="2*" />
+                        <DataGridTextColumn Header="Cat" Binding="{Binding CategoryNo}" Width="60" />
+                        <DataGridTextColumn Header="Slot" Binding="{Binding Slot}" Width="60" />
+                        <DataGridTextColumn Header="Property" Binding="{Binding Property}" Width="2*" />
+                        <DataGridTextColumn Header="Outcome" Binding="{Binding Outcome}" Width="125" />
+                        <DataGridCheckBoxColumn Header="Prov." Binding="{Binding IsProvisional, Mode=OneWay}" Width="55" />
+                        <DataGridTextColumn Header="Provider Evidence" Binding="{Binding ProviderPaths}" Width="2*" />
+                        <DataGridTextColumn Header="Diagnostics" Binding="{Binding DiagnosticCodes}" Width="140" />
+                        <DataGridTextColumn Header="Explanation" Binding="{Binding Explanation}" Width="3*" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+
+            <!-- 5. Reverse Lookup -->
+            <TabItem Header="Reverse Lookup">
+                <Grid Margin="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="2*" />
+                    </Grid.ColumnDefinitions>
+
+                    <DataGrid Grid.Column="0" ItemsSource="{Binding ReverseLookupRows}" SelectedItem="{Binding SelectedReverseEntry}" Style="{StaticResource ReadOnlyGridStyle}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Mod GUID" Binding="{Binding ModId}" Width="2*" />
+                            <DataGridTextColumn Header="Cards" Binding="{Binding DistinctCardCount}" Width="65" />
+                            <DataGridTextColumn Header="Refs" Binding="{Binding TotalReferenceCount}" Width="60" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="#E1E4E8" />
+
+                    <DockPanel Grid.Column="2">
+                        <TextBlock DockPanel.Dock="Top" Text="Referencing Cards and Properties (Drill-Down)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <DataGrid ItemsSource="{Binding SelectedReverseEntry.References}" Style="{StaticResource ReadOnlyGridStyle}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Card Path" Binding="{Binding CardRelativePath}" Width="2*" />
+                                <DataGridTextColumn Header="Property" Binding="{Binding Property}" Width="2*" />
+                                <DataGridTextColumn Header="Cat" Binding="{Binding CategoryNo}" Width="60" />
+                                <DataGridTextColumn Header="Slot" Binding="{Binding Slot}" Width="60" />
+                                <DataGridTextColumn Header="Outcome" Binding="{Binding Outcome}" Width="125" />
+                                <DataGridTextColumn Header="Explanation" Binding="{Binding Explanation}" Width="3*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- 6. Diagnostics -->
+            <TabItem Header="Diagnostics">
+                <DataGrid ItemsSource="{Binding DiagnosticRows}" Style="{StaticResource ReadOnlyGridStyle}" Margin="6">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="85" />
+                        <DataGridTextColumn Header="Code" Binding="{Binding Code}" Width="170" />
+                        <DataGridTextColumn Header="Stage" Binding="{Binding Stage}" Width="135" />
+                        <DataGridTextColumn Header="Source Path" Binding="{Binding SourcePath}" Width="2*" />
+                        <DataGridTextColumn Header="Offset" Binding="{Binding Offset}" Width="80" />
+                        <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="3*" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
         </TabControl>
     </DockPanel>
 </Window>

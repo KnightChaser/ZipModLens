@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -64,6 +65,82 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isShowingPreviousCompletedSnapshot;
+
+    // Overview counts (strictly separated per SPEC)
+    [ObservableProperty]
+    private string _overviewCompletionState = "Not Run";
+
+    [ObservableProperty]
+    private int _modAttempted;
+
+    [ObservableProperty]
+    private int _modSucceeded;
+
+    [ObservableProperty]
+    private int _modSkipped;
+
+    [ObservableProperty]
+    private int _modFailed;
+
+    [ObservableProperty]
+    private int _cardAttempted;
+
+    [ObservableProperty]
+    private int _cardSucceeded;
+
+    [ObservableProperty]
+    private int _cardSkipped;
+
+    [ObservableProperty]
+    private int _cardFailed;
+
+    [ObservableProperty]
+    private int _distinctReferencedGuids;
+
+    [ObservableProperty]
+    private int _totalUarReferences;
+
+    [ObservableProperty]
+    private int _resolvedCount;
+
+    [ObservableProperty]
+    private int _missingModCount;
+
+    [ObservableProperty]
+    private int _missingResourceCount;
+
+    [ObservableProperty]
+    private int _incompatibleGameCount;
+
+    [ObservableProperty]
+    private int _migrationCandidateCount;
+
+    [ObservableProperty]
+    private int _indeterminateCount;
+
+    [ObservableProperty]
+    private CardSummaryRow? _selectedCard;
+
+    [ObservableProperty]
+    private ReverseLookupRow? _selectedReverseEntry;
+
+    public ObservableCollection<ModInventoryRow> ModRows { get; } = [];
+
+    public ObservableCollection<CardSummaryRow> CardRows { get; } = [];
+
+    public ObservableCollection<DependencyRow> SelectedCardReferences { get; } = [];
+
+    public ObservableCollection<DependencyRow> DependencyRows { get; } = [];
+
+    public ObservableCollection<ReverseLookupRow> ReverseLookupRows { get; } = [];
+
+    public ObservableCollection<DiagnosticRow> DiagnosticRows { get; } = [];
+
+    protected List<ModInventoryRow> AllModRows { get; } = [];
+    protected List<CardSummaryRow> AllCardRows { get; } = [];
+    protected List<DependencyRow> AllDependencyRows { get; } = [];
+    protected List<ReverseLookupRow> AllReverseLookupRows { get; } = [];
+    protected List<DiagnosticRow> AllDiagnosticRows { get; } = [];
 
     public string WindowTitle => $"{CoreMetadata.ProductName} v{CoreMetadata.SpecificationVersion} (Read-Only Static Analyzer)";
 
@@ -237,9 +314,155 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void DismissActionError() => ActionError = null;
 
+    partial void OnSelectedCardChanged(CardSummaryRow? value)
+    {
+        SelectedCardReferences.Clear();
+        if (value is null)
+        {
+            return;
+        }
+
+        foreach (var dep in AllDependencyRows.Where(d => string.Equals(d.CardRelativePath, value.RelativePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            SelectedCardReferences.Add(dep);
+        }
+    }
+
     protected virtual void OnSnapshotUpdated(ScanSnapshot snapshot)
     {
+        OverviewCompletionState = snapshot.CompletionState.ToString();
+
+        ModAttempted = snapshot.ModFileCounts.Attempted;
+        ModSucceeded = snapshot.ModFileCounts.Succeeded;
+        ModSkipped = snapshot.ModFileCounts.Skipped;
+        ModFailed = snapshot.ModFileCounts.Failed;
+
+        CardAttempted = snapshot.CardFileCounts.Attempted;
+        CardSucceeded = snapshot.CardFileCounts.Succeeded;
+        CardSkipped = snapshot.CardFileCounts.Skipped;
+        CardFailed = snapshot.CardFileCounts.Failed;
+
+        DistinctReferencedGuids = snapshot.ReverseIndex.Length;
+        TotalUarReferences = snapshot.Decisions.Length;
+
+        ResolvedCount = snapshot.Decisions.Count(static d => d.Outcome == ReferenceOutcome.Resolved);
+        MissingModCount = snapshot.Decisions.Count(static d => d.Outcome == ReferenceOutcome.MissingMod);
+        MissingResourceCount = snapshot.Decisions.Count(static d => d.Outcome == ReferenceOutcome.MissingResource);
+        IncompatibleGameCount = snapshot.Decisions.Count(static d => d.Outcome == ReferenceOutcome.IncompatibleGame);
+        MigrationCandidateCount = snapshot.Decisions.Count(static d => d.Outcome == ReferenceOutcome.MigrationCandidate);
+        IndeterminateCount = snapshot.Decisions.Count(static d => d.Outcome == ReferenceOutcome.Indeterminate);
+
+        AllModRows.Clear();
+        foreach (var modFile in snapshot.ModFiles)
+        {
+            var provider = modFile.Value;
+            AllModRows.Add(new ModInventoryRow(
+                RelativePath: modFile.RelativePath,
+                Status: modFile.Status,
+                Guid: provider?.Manifest.NormalizedGuid ?? string.Empty,
+                Name: provider?.Manifest.Name ?? string.Empty,
+                Version: provider?.Manifest.Version ?? string.Empty,
+                Author: provider?.Manifest.Author ?? string.Empty,
+                Compatibility: provider?.Compatibility.ToString() ?? "Unknown",
+                ResourceKeyCount: provider?.ResourceKeys.Count ?? 0,
+                Coverage: provider?.Coverage.OverallState.ToString() ?? "Unknown",
+                IsDuplicateGuid: provider?.IsDuplicateGuid ?? false,
+                DiagnosticCount: modFile.Diagnostics.Length));
+        }
+
+        AllCardRows.Clear();
+        foreach (var cardFile in snapshot.CardFiles)
+        {
+            var card = cardFile.Value;
+            AllCardRows.Add(new CardSummaryRow(
+                RelativePath: cardFile.RelativePath,
+                Status: cardFile.Status,
+                Origin: card?.OriginEvidence.ToString() ?? "Unknown",
+                UarPresence: card?.UarPresence.ToString() ?? "Failed",
+                ReferenceCount: card?.References.Length ?? 0,
+                DistinctGuidCount: card?.GetDistinctModIds().Count ?? 0,
+                IsComplete: card?.IsComplete ?? false,
+                DiagnosticCount: cardFile.Diagnostics.Length,
+                Source: cardFile));
+        }
+
+        AllDependencyRows.Clear();
+        foreach (var d in snapshot.Decisions)
+        {
+            AllDependencyRows.Add(ToDependencyRow(d));
+        }
+
+        AllReverseLookupRows.Clear();
+        foreach (var r in snapshot.ReverseIndex)
+        {
+            AllReverseLookupRows.Add(new ReverseLookupRow(
+                ModId: r.NormalizedModId,
+                DistinctCardCount: r.DistinctCardCount,
+                TotalReferenceCount: r.TotalReferenceCount,
+                References: r.References.Select(ToDependencyRow).ToList()));
+        }
+
+        AllDiagnosticRows.Clear();
+        foreach (var diag in snapshot.ScanDiagnostics)
+        {
+            AllDiagnosticRows.Add(ToDiagnosticRow(diag));
+        }
+
+        foreach (var modFile in snapshot.ModFiles)
+        {
+            foreach (var diag in modFile.Diagnostics)
+            {
+                AllDiagnosticRows.Add(ToDiagnosticRow(diag));
+            }
+        }
+
+        foreach (var cardFile in snapshot.CardFiles)
+        {
+            foreach (var diag in cardFile.Diagnostics)
+            {
+                AllDiagnosticRows.Add(ToDiagnosticRow(diag));
+            }
+        }
+
+        RefreshFilteredCollections();
     }
+
+    protected virtual void RefreshFilteredCollections()
+    {
+        ReplaceCollection(ModRows, AllModRows);
+        ReplaceCollection(CardRows, AllCardRows);
+        ReplaceCollection(DependencyRows, AllDependencyRows);
+        ReplaceCollection(ReverseLookupRows, AllReverseLookupRows);
+        ReplaceCollection(DiagnosticRows, AllDiagnosticRows);
+        SelectedCard = CardRows.FirstOrDefault();
+        SelectedReverseEntry = ReverseLookupRows.FirstOrDefault();
+    }
+
+    protected static void ReplaceCollection<T>(ObservableCollection<T> target, IEnumerable<T> items)
+    {
+        target.Clear();
+        foreach (var item in items)
+        {
+            target.Add(item);
+        }
+    }
+
+    private static DependencyRow ToDependencyRow(ReferenceDecision d) =>
+        new(
+            CardRelativePath: d.CardRelativePath,
+            ModId: d.Reference.NormalizedModId,
+            CategoryNo: d.Reference.CategoryNo,
+            Slot: d.Reference.Slot,
+            LocalSlot: d.Reference.LocalSlot,
+            Property: d.Reference.Property ?? string.Empty,
+            Outcome: d.Outcome,
+            IsProvisional: d.IsProvisional,
+            ProviderPaths: string.Join("; ", d.EvidenceProviderPaths),
+            DiagnosticCodes: string.Join(", ", d.DiagnosticCodes),
+            Explanation: d.Explanation);
+
+    private static DiagnosticRow ToDiagnosticRow(Diagnostic d) =>
+        new(d.Severity, d.Code, d.Stage, d.SourcePath, d.Offset, d.Message);
 
     public void Dispose()
     {
