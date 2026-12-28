@@ -1,6 +1,6 @@
 # Implementation ledger
 
-Phase 0 (T00–T03), Phase 1 (T04–T06), and Phase 2 (T07–T13) are complete; Gate 0, Gate 1, and Gate 2 are **PASS** (private binary sample checks skipped — external samples not present in repo). Phases 3–5 (T14–T23) are pending explicit user authorization.
+Phase 0 (T00–T03), Phase 1 (T04–T06), Phase 2 (T07–T13), and Phase 3 (T14–T17) are complete; Gate 0 through Gate 3 are **PASS** (private binary sample checks skipped — external samples not present in repo). Phases 4–5 (T18–T23) are pending explicit user authorization.
 
 Append one row per attempt. Use Pending, In progress, Blocked or Passed. Record skipped checks explicitly.
 
@@ -23,3 +23,4 @@ Append one row per attempt. Use Pending, In progress, Blocked or Passed. Record 
 | T14 | Passed | Implemented `SafeDirectoryEnumerator` (no reparse-point traversal, isolated directory errors), `ModScanner`, `ModInventory` (preserving duplicates, incompatible providers, and migration hints), and `ModScannerTests` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (82 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T15 |
 | T15 | Passed | Implemented `CardScanner` (recursive PNG scanning without reparse-point traversal, distinguishing `NoUarData`, `EmptyInfoArray`, `Present`, partial malformed cards, and failed cards) and `CardScannerTests` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (83 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T16 |
 | T16 | Passed | Implemented `DependencyResolver` (all 6 SPEC rules: `Resolved`/provisional, `MissingResource`, `MissingMod`, `IncompatibleGame`, `MigrationCandidate`, `DuplicateGuid`, `Indeterminate`) and `DependencyResolverTests` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (89 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T17 |
+| T17 | Passed | Implemented `ReverseLookupBuilder`, `ScanCoordinator`, and `ReverseLookupAndEndToEndTests` (verifying 2 distinct cards / 3 raw references and full headless scan-to-resolution pipeline) | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (90 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Stop at Phase 3 boundary (Gate 3 PASS) and await user authorization for Phase 4 |
