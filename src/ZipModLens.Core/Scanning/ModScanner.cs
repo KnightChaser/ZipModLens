@@ -109,18 +109,28 @@ public static class ModScanner
             static path => path.EndsWith(".zipmod", StringComparison.OrdinalIgnoreCase),
             cancellationToken);
 
-        var rawResults = new List<FileResult<ModProvider>>(discovery.Files.Length);
+        var total = discovery.Files.Length;
+        var rawResults = new FileResult<ModProvider>[total];
+        var processed = 0;
+
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8),
+            CancellationToken = cancellationToken
+        };
+
+        Parallel.For(0, total, parallelOptions, i =>
+        {
+            var file = discovery.Files[i];
+            rawResults[i] = ScanSingleArchive(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
+            var done = Interlocked.Increment(ref processed);
+            progress?.Report((done, total));
+        });
+
         var succeeded = 0;
         var failed = 0;
-        var total = discovery.Files.Length;
-
-        for (var i = 0; i < total; i++)
+        foreach (var result in rawResults)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var file = discovery.Files[i];
-            var result = ScanSingleArchive(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
-            rawResults.Add(result);
-
             if (result.Status == FileResultStatus.Succeeded)
             {
                 succeeded++;
@@ -129,8 +139,6 @@ public static class ModScanner
             {
                 failed++;
             }
-
-            progress?.Report((i + 1, total));
         }
 
         // Detect duplicate eligible GUIDs across all succeeded providers.
@@ -144,7 +152,7 @@ public static class ModScanner
             }
         }
 
-        var finalResults = ImmutableArray.CreateBuilder<FileResult<ModProvider>>(rawResults.Count);
+        var finalResults = ImmutableArray.CreateBuilder<FileResult<ModProvider>>(rawResults.Length);
         foreach (var result in rawResults)
         {
             if (result.Status == FileResultStatus.Succeeded

@@ -34,18 +34,28 @@ public static class CardScanner
             static path => path.EndsWith(".png", StringComparison.OrdinalIgnoreCase),
             cancellationToken);
 
-        var results = ImmutableArray.CreateBuilder<FileResult<CardDocument>>(discovery.Files.Length);
+        var total = discovery.Files.Length;
+        var rawResults = new FileResult<CardDocument>[total];
+        var processed = 0;
+
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8),
+            CancellationToken = cancellationToken
+        };
+
+        Parallel.For(0, total, parallelOptions, i =>
+        {
+            var file = discovery.Files[i];
+            rawResults[i] = ScanSingleCard(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
+            var done = Interlocked.Increment(ref processed);
+            progress?.Report((done, total));
+        });
+
         var succeeded = 0;
         var failed = 0;
-        var total = discovery.Files.Length;
-
-        for (var i = 0; i < total; i++)
+        foreach (var result in rawResults)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var file = discovery.Files[i];
-            var result = ScanSingleCard(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
-            results.Add(result);
-
             if (result.Status == FileResultStatus.Succeeded)
             {
                 succeeded++;
@@ -54,8 +64,6 @@ public static class CardScanner
             {
                 failed++;
             }
-
-            progress?.Report((i + 1, total));
         }
 
         var counts = new FileCounts(
@@ -65,7 +73,7 @@ public static class CardScanner
             Failed: failed);
 
         return new CardScanResult(
-            Files: results.ToImmutable(),
+            Files: [.. rawResults],
             Counts: counts,
             IsDiscoveryComplete: discovery.IsComplete && discovery.SkippedCount == 0,
             DiscoveryDiagnostics: discovery.Diagnostics);

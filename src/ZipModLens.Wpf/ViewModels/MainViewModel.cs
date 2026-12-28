@@ -258,7 +258,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanStartScan))]
+    [RelayCommand(CanExecute = nameof(CanStartScan), AllowConcurrentExecutions = true)]
     private async Task StartScanAsync()
     {
         var scope = TryBuildCurrentScope();
