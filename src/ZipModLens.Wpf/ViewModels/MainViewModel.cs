@@ -61,7 +61,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ExportJsonCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportCsvCommand))]
-    private ScanSnapshot? _currentSnapshot;
+    [NotifyPropertyChangedFor(nameof(CurrentSnapshot))]
+    private ScanSnapshot? _displayedSnapshot;
+
+    public ScanSnapshot? CurrentSnapshot => DisplayedSnapshot;
 
     [ObservableProperty]
     private ScanSnapshot? _previousCompletedSnapshot;
@@ -297,27 +300,38 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (outcome.State == ScanCompletionState.Cancelled)
         {
             ProgressText = "Cancelled.";
+            var restored = outcome.DisplayedSnapshot ?? _scanController.DisplayedSnapshot;
             PreviousCompletedSnapshot = _scanController.PreviousCompletedSnapshot;
-            IsShowingPreviousCompletedSnapshot = PreviousCompletedSnapshot is not null;
-            ScanStatusBanner = PreviousCompletedSnapshot is not null
-                ? $"Scan cancelled. Showing previous completed snapshot from {PreviousCompletedSnapshot.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}."
-                : "Scan cancelled. No completed snapshot available.";
+            SynchronizeDisplayedSnapshot(restored);
+            IsShowingPreviousCompletedSnapshot = restored is not null && ReferenceEquals(restored, PreviousCompletedSnapshot);
+            ScanStatusBanner = restored switch
+            {
+                null => "Scan cancelled. No previous snapshot available.",
+                { CompletionState: ScanCompletionState.Completed } =>
+                    $"Scan cancelled. Showing previous completed snapshot from {restored.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}.",
+                _ =>
+                    $"Scan cancelled. Showing previous PARTIAL snapshot from {restored.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}."
+            };
             return;
         }
 
         if (outcome.ErrorMessage is not null)
         {
+            var preserved = outcome.DisplayedSnapshot ?? _scanController.DisplayedSnapshot;
+            SynchronizeDisplayedSnapshot(preserved);
             ScanError = $"Scan failed: {outcome.ErrorMessage}";
-            ScanStatusBanner = "Scan failed with an unexpected error.";
+            ScanStatusBanner = preserved is null
+                ? "Scan failed with an unexpected error. No previous snapshot available."
+                : $"Scan failed with an unexpected error. Preserving previous {preserved.CompletionState} snapshot from {preserved.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}.";
             ProgressText = string.Empty;
             return;
         }
 
         if (outcome.Snapshot is not null)
         {
-            CurrentSnapshot = outcome.Snapshot;
             PreviousCompletedSnapshot = _scanController.PreviousCompletedSnapshot;
             IsShowingPreviousCompletedSnapshot = false;
+            SynchronizeDisplayedSnapshot(outcome.Snapshot);
             ScanStatusBanner = outcome.Snapshot.CompletionState switch
             {
                 ScanCompletionState.Completed =>
@@ -327,7 +341,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 _ => "Scan cancelled."
             };
             ProgressText = string.Empty;
-            OnSnapshotUpdated(outcome.Snapshot);
         }
     }
 
@@ -357,6 +370,40 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             SelectedCardReferences.Add(dep);
         }
+    }
+
+    private void SynchronizeDisplayedSnapshot(ScanSnapshot? snapshot)
+    {
+        if (ReferenceEquals(DisplayedSnapshot, snapshot))
+        {
+            return;
+        }
+
+        DisplayedSnapshot = snapshot;
+        if (snapshot is null)
+        {
+            ClearSnapshotViews();
+        }
+        else
+        {
+            OnSnapshotUpdated(snapshot);
+        }
+    }
+
+    private void ClearSnapshotViews()
+    {
+        OverviewCompletionState = "Not Run";
+        ModAttempted = ModSucceeded = ModSkipped = ModFailed = 0;
+        CardAttempted = CardSucceeded = CardSkipped = CardFailed = 0;
+        DistinctReferencedGuids = TotalUarReferences = 0;
+        ResolvedCount = MissingModCount = MissingResourceCount = IncompatibleGameCount = MigrationCandidateCount = IndeterminateCount = 0;
+
+        AllModRows.Clear();
+        AllCardRows.Clear();
+        AllDependencyRows.Clear();
+        AllReverseLookupRows.Clear();
+        AllDiagnosticRows.Clear();
+        RefreshFilteredCollections();
     }
 
     protected virtual void OnSnapshotUpdated(ScanSnapshot snapshot)
@@ -467,7 +514,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanExport))]
     private void ExportJson()
     {
-        var snapshot = CurrentSnapshot;
+        var snapshot = DisplayedSnapshot;
         if (snapshot is null)
         {
             return;
@@ -502,7 +549,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanExport))]
     private void ExportCsv()
     {
-        var snapshot = CurrentSnapshot;
+        var snapshot = DisplayedSnapshot;
         if (snapshot is null)
         {
             return;
@@ -534,7 +581,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool CanExport() => CurrentSnapshot is not null;
+    private bool CanExport() => DisplayedSnapshot is not null;
 
     protected virtual void RefreshFilteredCollections()
     {

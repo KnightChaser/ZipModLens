@@ -19,11 +19,13 @@ public sealed record ScanRunOutcome(
     long Sequence,
     ScanCompletionState State,
     ScanSnapshot? Snapshot,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    ScanSnapshot? DisplayedSnapshot = null);
 
 /// <summary>
 /// Manages asynchronous scan lifecycle, monotonic scan-ID stale-result rejection,
-/// clean worker cancellation, immediate restart, and previous completed snapshot preservation.
+/// clean worker cancellation, serialized restart, and a single source of truth
+/// (<see cref="DisplayedSnapshot"/>) for UI rendering and export.
 /// </summary>
 public sealed class ScanSessionController : IDisposable
 {
@@ -32,6 +34,7 @@ public sealed class ScanSessionController : IDisposable
     private long _activeSequence;
     private CancellationTokenSource? _activeCts;
     private Task? _activeTask;
+    private bool _disposed;
 
     public ScanSessionController(ScanRunner? runner = null)
     {
@@ -47,7 +50,15 @@ public sealed class ScanSessionController : IDisposable
 
     public long ActiveSequence => Volatile.Read(ref _activeSequence);
 
-    public ScanSnapshot? CurrentSnapshot { get; private set; }
+    /// <summary>
+    /// Single source of truth for the snapshot currently displayed in the UI and targeted by exports.
+    /// </summary>
+    public ScanSnapshot? DisplayedSnapshot { get; private set; }
+
+    /// <summary>
+    /// Alias of <see cref="DisplayedSnapshot"/> preserved for backwards compatibility.
+    /// </summary>
+    public ScanSnapshot? CurrentSnapshot => DisplayedSnapshot;
 
     public ScanSnapshot? PreviousCompletedSnapshot { get; private set; }
 
@@ -56,7 +67,7 @@ public sealed class ScanSessionController : IDisposable
     public bool IsScanning { get; private set; }
 
     /// <summary>
-    /// Cancels any in-flight scan, awaits worker shutdown, and starts a new scan with a fresh monotonic sequence.
+    /// Cancels any in-flight scan, awaits complete worker shutdown, and starts a new scan with a fresh monotonic sequence.
     /// Any late progress or results from superseded scans are discarded.
     /// </summary>
     public async Task<ScanRunOutcome> StartScanAsync(
@@ -72,113 +83,108 @@ public sealed class ScanSessionController : IDisposable
         CancellationTokenSource? previousCts;
         Task? previousTask;
         var currentCts = new CancellationTokenSource();
+        var sessionDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             sequence = Interlocked.Increment(ref _activeSequence);
             previousCts = _activeCts;
             previousTask = _activeTask;
             _activeCts = currentCts;
+            _activeTask = sessionDone.Task;
             IsScanning = true;
-        }
-
-        if (previousCts is not null)
-        {
-            try
-            {
-                await previousCts.CancelAsync().ConfigureAwait(false);
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already disposed by completing worker.
-            }
-        }
-
-        if (previousTask is not null)
-        {
-            try
-            {
-                await previousTask.ConfigureAwait(false);
-            }
-            catch
-            {
-                // Previous task cancellation/failure is expected on restart.
-            }
-        }
-
-        // If another scan superseded this one while waiting for previous shutdown, exit cleanly.
-        if (Volatile.Read(ref _activeSequence) != sequence)
-        {
-            currentCts.Dispose();
-            return new ScanRunOutcome(sequence, ScanCompletionState.Cancelled, Snapshot: null, ErrorMessage: null);
-        }
-
-        var guardedProgress = progress is null
-            ? null
-            : new Progress<ScanProgress>(p =>
-            {
-                if (Volatile.Read(ref _activeSequence) == sequence)
-                {
-                    progress.Report(p);
-                }
-            });
-
-        var workerTask = _runner(scope, activeLimits, guardedProgress, currentCts.Token);
-        lock (_gate)
-        {
-            if (Volatile.Read(ref _activeSequence) == sequence)
-            {
-                _activeTask = workerTask;
-            }
         }
 
         try
         {
-            var snapshot = await workerTask.ConfigureAwait(false);
-
-            lock (_gate)
+            if (previousCts is not null)
             {
-                if (Volatile.Read(ref _activeSequence) != sequence)
+                try
                 {
-                    return new ScanRunOutcome(sequence, ScanCompletionState.Cancelled, Snapshot: null, ErrorMessage: null);
+                    await previousCts.CancelAsync().ConfigureAwait(false);
                 }
-
-                CurrentSnapshot = snapshot;
-                if (snapshot.CompletionState == ScanCompletionState.Completed)
+                catch (ObjectDisposedException)
                 {
-                    PreviousCompletedSnapshot = snapshot;
+                    // Already disposed by completing worker.
                 }
-
-                LastCompletionState = snapshot.CompletionState;
-                IsScanning = false;
-                return new ScanRunOutcome(sequence, snapshot.CompletionState, snapshot, ErrorMessage: null);
             }
-        }
-        catch (OperationCanceledException)
-        {
-            lock (_gate)
+
+            if (previousTask is not null)
             {
-                if (Volatile.Read(ref _activeSequence) == sequence)
+                try
                 {
-                    LastCompletionState = ScanCompletionState.Cancelled;
+                    await previousTask.ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Previous session cancellation/failure is expected on restart.
+                }
+            }
+
+            // If another scan superseded this one while waiting for previous shutdown, exit cleanly without launching a worker.
+            if (Volatile.Read(ref _activeSequence) != sequence || currentCts.IsCancellationRequested)
+            {
+                return new ScanRunOutcome(sequence, ScanCompletionState.Cancelled, Snapshot: null, ErrorMessage: null, DisplayedSnapshot);
+            }
+
+            var guardedProgress = progress is null
+                ? null
+                : new GuardedProgress(progress, () => Volatile.Read(ref _activeSequence) == sequence && !currentCts.IsCancellationRequested);
+
+            var workerTask = _runner(scope, activeLimits, guardedProgress, currentCts.Token);
+
+            try
+            {
+                var snapshot = await workerTask.ConfigureAwait(false);
+
+                lock (_gate)
+                {
+                    if (Volatile.Read(ref _activeSequence) != sequence)
+                    {
+                        return new ScanRunOutcome(sequence, ScanCompletionState.Cancelled, Snapshot: null, ErrorMessage: null, DisplayedSnapshot);
+                    }
+
+                    DisplayedSnapshot = snapshot;
+                    if (snapshot.CompletionState == ScanCompletionState.Completed)
+                    {
+                        PreviousCompletedSnapshot = snapshot;
+                    }
+
+                    LastCompletionState = snapshot.CompletionState;
                     IsScanning = false;
+                    return new ScanRunOutcome(sequence, snapshot.CompletionState, snapshot, ErrorMessage: null, DisplayedSnapshot);
                 }
             }
-
-            return new ScanRunOutcome(sequence, ScanCompletionState.Cancelled, Snapshot: null, ErrorMessage: null);
-        }
-        catch (Exception ex)
-        {
-            lock (_gate)
+            catch (OperationCanceledException)
             {
-                if (Volatile.Read(ref _activeSequence) == sequence)
+                lock (_gate)
                 {
-                    LastCompletionState = ScanCompletionState.Partial;
-                    IsScanning = false;
+                    if (Volatile.Read(ref _activeSequence) == sequence)
+                    {
+                        // Restore last Completed snapshot if one exists; otherwise preserve an existing Partial snapshot (or null).
+                        DisplayedSnapshot = PreviousCompletedSnapshot ?? DisplayedSnapshot;
+                        LastCompletionState = ScanCompletionState.Cancelled;
+                        IsScanning = false;
+                    }
+
+                    return new ScanRunOutcome(sequence, ScanCompletionState.Cancelled, Snapshot: null, ErrorMessage: null, DisplayedSnapshot);
                 }
             }
+            catch (Exception ex)
+            {
+                lock (_gate)
+                {
+                    if (Volatile.Read(ref _activeSequence) == sequence)
+                    {
+                        // Preserve prior DisplayedSnapshot on unexpected failure.
+                        LastCompletionState = ScanCompletionState.Partial;
+                        IsScanning = false;
+                    }
 
-            return new ScanRunOutcome(sequence, ScanCompletionState.Partial, Snapshot: null, ErrorMessage: ex.Message);
+                    return new ScanRunOutcome(sequence, ScanCompletionState.Partial, Snapshot: null, ErrorMessage: ex.Message, DisplayedSnapshot);
+                }
+            }
         }
         finally
         {
@@ -192,11 +198,12 @@ public sealed class ScanSessionController : IDisposable
             }
 
             currentCts.Dispose();
+            sessionDone.TrySetResult();
         }
     }
 
     /// <summary>
-    /// Requests cancellation of the active scan and awaits worker shutdown.
+    /// Requests cancellation of the active scan and awaits complete worker shutdown.
     /// </summary>
     public async Task CancelAsync()
     {
@@ -239,22 +246,37 @@ public sealed class ScanSessionController : IDisposable
         CancellationTokenSource? cts;
         lock (_gate)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
             cts = _activeCts;
-            _activeCts = null;
-            _activeTask = null;
         }
 
         if (cts is not null)
         {
             try
             {
+                // Signal cancellation only; the owning StartScanAsync finally block disposes currentCts
+                // after the worker finishes so an active worker never races with CTS disposal.
                 cts.Cancel();
             }
             catch (ObjectDisposedException)
             {
             }
+        }
+    }
 
-            cts.Dispose();
+    private sealed class GuardedProgress(IProgress<ScanProgress> inner, Func<bool> isActive) : IProgress<ScanProgress>
+    {
+        public void Report(ScanProgress value)
+        {
+            if (isActive())
+            {
+                inner.Report(value);
+            }
         }
     }
 }
