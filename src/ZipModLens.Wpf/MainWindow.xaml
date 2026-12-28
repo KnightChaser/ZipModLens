@@ -1,13 +1,65 @@
 <Window x:Class="ZipModLens.Wpf.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ZipModLens"
-        Height="600"
-        Width="900">
-    <Grid Margin="16">
-        <TextBlock Text="ZipModLens — Phase 1 Shell"
-                   FontSize="18"
-                   VerticalAlignment="Center"
-                   HorizontalAlignment="Center" />
-    </Grid>
+        Title="{Binding WindowTitle}"
+        Height="760"
+        Width="1220"
+        MinHeight="560"
+        MinWidth="900">
+    <DockPanel Margin="12">
+        <!-- Root selection & validation header -->
+        <Border DockPanel.Dock="Top"
+                BorderBrush="#D0D7DE"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12"
+                Margin="0,0,0,10"
+                Background="#F6F8FA">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="120" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Game Root:" VerticalAlignment="Center" FontWeight="SemiBold" />
+                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding GameRoot, UpdateSourceTrigger=PropertyChanged}" Margin="6,2" Padding="4" />
+                <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal">
+                    <Button Content="Browse..." Command="{Binding BrowseGameRootCommand}" Padding="10,4" Margin="4,2" />
+                    <CheckBox Content="Separate roots" IsChecked="{Binding UseSeparateRoots}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                </StackPanel>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Mods Folder:" VerticalAlignment="Center" />
+                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ModsRoot, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding UseSeparateRoots}" Margin="6,2" Padding="4" />
+                <Button Grid.Row="1" Grid.Column="2" Content="Browse..." Command="{Binding BrowseModsRootCommand}" Padding="10,4" Margin="4,2" HorizontalAlignment="Left" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Cards Folder:" VerticalAlignment="Center" />
+                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding CardsRoot, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding UseSeparateRoots}" Margin="6,2" Padding="4" />
+                <Button Grid.Row="2" Grid.Column="2" Content="Browse..." Command="{Binding BrowseCardsRootCommand}" Padding="10,4" Margin="4,2" HorizontalAlignment="Left" />
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3"
+                           Text="{Binding ValidationMessage}"
+                           Foreground="#57606A"
+                           Margin="0,6,0,0" />
+            </Grid>
+        </Border>
+
+        <!-- Primary 6-section navigation -->
+        <TabControl SelectedIndex="{Binding SelectedTabIndex}">
+            <TabItem Header="Overview">
+                <TextBlock Text="Run a scan to inspect HS2 DX mod and card dependency evidence." Margin="16" />
+            </TabItem>
+            <TabItem Header="Mod Inventory" />
+            <TabItem Header="Card Details" />
+            <TabItem Header="Dependencies" />
+            <TabItem Header="Reverse Lookup" />
+            <TabItem Header="Diagnostics" />
+        </TabControl>
+    </DockPanel>
 </Window>
