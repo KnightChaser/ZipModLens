@@ -1,0 +1,25 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+publish/
+artifacts/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+
+# Private game assets and samples (never commit real game data)
+*.zipmod
+samples/
+private_samples/
