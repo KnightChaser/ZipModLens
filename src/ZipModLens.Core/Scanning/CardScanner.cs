@@ -1,0 +1,174 @@
+using System.Collections.Immutable;
+using ZipModLens.Core.Domain;
+using ZipModLens.Core.IO;
+using ZipModLens.Core.Readers;
+
+namespace ZipModLens.Core.Scanning;
+
+/// <summary>
+/// Immutable result of scanning a character card directory for HS2/AI <c>.png</c> cards.
+/// </summary>
+public sealed record CardScanResult(
+    ImmutableArray<FileResult<CardDocument>> Files,
+    FileCounts Counts,
+    bool IsDiscoveryComplete,
+    ImmutableArray<Diagnostic> DiscoveryDiagnostics);
+
+/// <summary>
+/// Scans a character card root directory for <c>.png</c> files in place,
+/// distinguishing failed cards, <c>NoUarData</c>, empty UAR arrays, complete cards, and partial cards with malformed records.
+/// </summary>
+public static class CardScanner
+{
+    public static CardScanResult ScanDirectory(
+        string cardsRoot,
+        InputLimits? limits = null,
+        IProgress<(int Processed, int Total)>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var activeLimits = limits ?? InputLimits.Default;
+        activeLimits.Validate();
+
+        var discovery = SafeDirectoryEnumerator.EnumerateFiles(
+            cardsRoot,
+            static path => path.EndsWith(".png", StringComparison.OrdinalIgnoreCase),
+            cancellationToken);
+
+        var results = ImmutableArray.CreateBuilder<FileResult<CardDocument>>(discovery.Files.Length);
+        var succeeded = 0;
+        var failed = 0;
+        var total = discovery.Files.Length;
+
+        for (var i = 0; i < total; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var file = discovery.Files[i];
+            var result = ScanSingleCard(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
+            results.Add(result);
+
+            if (result.Status == FileResultStatus.Succeeded)
+            {
+                succeeded++;
+            }
+            else if (result.Status == FileResultStatus.Failed)
+            {
+                failed++;
+            }
+
+            progress?.Report((i + 1, total));
+        }
+
+        var counts = new FileCounts(
+            Attempted: total,
+            Succeeded: succeeded,
+            Skipped: discovery.SkippedCount,
+            Failed: failed);
+
+        return new CardScanResult(
+            Files: results.ToImmutable(),
+            Counts: counts,
+            IsDiscoveryComplete: discovery.IsComplete && discovery.SkippedCount == 0,
+            DiscoveryDiagnostics: discovery.Diagnostics);
+    }
+
+    public static FileResult<CardDocument> ScanSingleCard(
+        string fullPath,
+        string relativePath,
+        InputLimits? limits = null,
+        CancellationToken cancellationToken = default)
+    {
+        var activeLimits = limits ?? InputLimits.Default;
+        activeLimits.Validate();
+
+        try
+        {
+            using var stream = new FileStream(
+                fullPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read);
+
+            return ScanStream(stream, fullPath, relativePath, activeLimits, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Failed(
+                relativePath,
+                fullPath,
+                [
+                    new Diagnostic(
+                        DiagnosticCode.AccessDenied,
+                        DiagnosticSeverity.Error,
+                        relativePath,
+                        DiagnosticStage.Png,
+                        $"Access denied while opening card file: {ex.Message}")
+                ]);
+        }
+        catch (IOException ex)
+        {
+            return Failed(
+                relativePath,
+                fullPath,
+                [
+                    new Diagnostic(
+                        DiagnosticCode.IoError,
+                        DiagnosticSeverity.Error,
+                        relativePath,
+                        DiagnosticStage.Png,
+                        $"I/O error while opening card file: {ex.Message}")
+                ]);
+        }
+    }
+
+    public static FileResult<CardDocument> ScanStream(
+        Stream stream,
+        string fullPath,
+        string relativePath,
+        InputLimits? limits = null,
+        CancellationToken cancellationToken = default)
+    {
+        var activeLimits = limits ?? InputLimits.Default;
+        activeLimits.Validate();
+
+        var envelopeResult = HS2CardReader.ReadStream(stream, relativePath, activeLimits, cancellationToken);
+        if (!envelopeResult.IsSuccess)
+        {
+            return Failed(relativePath, fullPath, envelopeResult.Diagnostics);
+        }
+
+        var envelope = envelopeResult.Envelope!;
+        var extResult = ExtendedSaveReader.ReadKkex(envelope.KkexBytes, relativePath, activeLimits, cancellationToken);
+        var combinedAfterExt = envelopeResult.Diagnostics.AddRange(extResult.Diagnostics);
+
+        if (!extResult.IsSuccess)
+        {
+            return Failed(relativePath, fullPath, combinedAfterExt);
+        }
+
+        var uarResult = UarReader.ReadRecords(extResult.RawInfoRecords, relativePath, activeLimits, cancellationToken);
+        var allDiagnostics = combinedAfterExt.AddRange(uarResult.Diagnostics);
+
+        var card = new CardDocument(
+            RelativePath: relativePath,
+            FullPath: fullPath,
+            Marker: envelope.Marker,
+            LoadVersion: envelope.LoadVersion,
+            OriginEvidence: envelope.OriginEvidence,
+            UarPresence: extResult.UarPresence,
+            References: uarResult.References,
+            IsComplete: uarResult.IsComplete);
+
+        var status = uarResult.IsComplete ? FileResultStatus.Succeeded : FileResultStatus.Failed;
+        return new FileResult<CardDocument>(relativePath, fullPath, status, card, allDiagnostics);
+    }
+
+    private static FileResult<CardDocument> Failed(
+        string relativePath,
+        string fullPath,
+        ImmutableArray<Diagnostic> diagnostics) =>
+        new(relativePath, fullPath, FileResultStatus.Failed, Value: null, diagnostics);
+}
