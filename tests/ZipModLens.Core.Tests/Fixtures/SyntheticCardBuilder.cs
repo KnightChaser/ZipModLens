@@ -145,4 +145,60 @@ internal static class SyntheticCardBuilder
         writer.Flush();
         return buffer.WrittenSpan.ToArray();
     }
+
+    public static byte[] EncodeKkexWithUar(
+        IReadOnlyList<byte[]>? uarInfoRecords,
+        string uarKey = ExtendedSaveReader.PrimaryUarPluginId,
+        int uarVersion = 0,
+        bool includeUarKey = true,
+        bool includeInfoKey = true,
+        int unrelatedPluginCount = 0)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+
+        var totalKeys = unrelatedPluginCount + (includeUarKey ? 1 : 0);
+        writer.WriteMapHeader(totalKeys);
+
+        for (var i = 0; i < unrelatedPluginCount; i++)
+        {
+            writer.Write($"com.unrelated.plugin.{i}");
+            writer.WriteArrayHeader(2);
+            writer.Write(1);
+            writer.WriteMapHeader(1);
+            writer.Write("blob");
+            writer.Write(new byte[] { 0x01, 0x02, 0x03, (byte)i });
+        }
+
+        if (includeUarKey)
+        {
+            writer.Write(uarKey);
+            writer.WriteArrayHeader(2);
+            writer.Write(uarVersion);
+
+            if (!includeInfoKey)
+            {
+                writer.WriteMapHeader(0);
+            }
+            else if (uarInfoRecords is null)
+            {
+                writer.WriteMapHeader(1);
+                writer.Write("info");
+                writer.WriteNil();
+            }
+            else
+            {
+                writer.WriteMapHeader(1);
+                writer.Write("info");
+                writer.WriteArrayHeader(uarInfoRecords.Count);
+                foreach (var rec in uarInfoRecords)
+                {
+                    writer.Write(rec);
+                }
+            }
+        }
+
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
 }
