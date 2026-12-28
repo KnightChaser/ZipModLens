@@ -201,4 +201,76 @@ internal static class SyntheticCardBuilder
         writer.Flush();
         return buffer.WrittenSpan.ToArray();
     }
+
+    public static byte[] EncodeResolveInfo(
+        string? modId,
+        int categoryNo,
+        int slot,
+        int? localSlot = null,
+        string? property = null,
+        string? author = null,
+        string? name = null,
+        string? website = null)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+
+        var count = 3
+            + (localSlot.HasValue ? 1 : 0)
+            + (property is not null ? 1 : 0)
+            + (author is not null ? 1 : 0)
+            + (name is not null ? 1 : 0)
+            + (website is not null ? 1 : 0);
+
+        writer.WriteMapHeader(count);
+
+        writer.Write("ModID");
+        if (modId is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.Write(modId);
+        }
+
+        writer.Write("CategoryNo");
+        writer.Write(categoryNo);
+
+        writer.Write("Slot");
+        writer.Write(slot);
+
+        if (localSlot.HasValue)
+        {
+            writer.Write("LocalSlot");
+            writer.Write(localSlot.Value);
+        }
+
+        if (property is not null)
+        {
+            writer.Write("Property");
+            writer.Write(property);
+        }
+
+        if (author is not null)
+        {
+            writer.Write("Author");
+            writer.Write(author);
+        }
+
+        if (name is not null)
+        {
+            writer.Write("Name");
+            writer.Write(name);
+        }
+
+        if (website is not null)
+        {
+            writer.Write("Website");
+            writer.Write(website);
+        }
+
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
 }

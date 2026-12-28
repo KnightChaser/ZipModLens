@@ -1,6 +1,6 @@
 # Implementation ledger
 
-Phase 0 (T00–T03) and Phase 1 (T04–T06) are complete; Gate 0 and Gate 1 are **PASS**. Phases 2–5 (T07–T23) are pending explicit user authorization.
+Phase 0 (T00–T03), Phase 1 (T04–T06), and Phase 2 (T07–T13) are complete; Gate 0, Gate 1, and Gate 2 are **PASS** (private binary sample checks skipped — external samples not present in repo). Phases 3–5 (T14–T23) are pending explicit user authorization.
 
 Append one row per attempt. Use Pending, In progress, Blocked or Passed. Record skipped checks explicitly.
 
@@ -19,3 +19,4 @@ Append one row per attempt. Use Pending, In progress, Blocked or Passed. Record 
 | T10 | Passed | Implemented `PngReader` (W3C PNG-3 chunk walker, zero-length `IEND` + CRC `AE 42 60 82` verification, no raw byte scanning) and `PngReaderTests` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (60 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T11 |
 | T11 | Passed | Implemented `HS2CardReader` (variable-length `【AIS_Chara】` envelope, bounded `MessagePackReader` `BlockHeader`, interval/overlap/version validation, HS2 origin detection) and `HS2CardReaderTests` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (70 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T12 |
 | T12 | Passed | Implemented `ExtendedSaveReader` (bounded `KKEx` v3 decoding, unrelated plugin skipping under depth/size guards, primary & legacy UAR key isolation, ambiguity rejection) and `ExtendedSaveReaderTests` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (76 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T13 |
+| T13 | Passed | Implemented `UarReader` (nested `ResolveInfo` MessagePack decoding, order/ordinal preservation, zero-slot support, duplicate/trailing/malformed rejection) and end-to-end synthetic `AI_002103` oracle tests | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (79 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405; private local sample checks skipped (not configured in environment) | Private real-sample verification deferred to local runs with `ZIPMODLENS_PRIVATE_SAMPLES_DIR` | Stop at Phase 2 boundary (Gate 2 PASS) and await user authorization for Phase 3 |
