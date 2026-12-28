@@ -71,9 +71,29 @@
                 <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,8,0,0">
                     <Button Content="Scan (Read-Only)" Command="{Binding StartScanCommand}" Padding="14,5" FontWeight="SemiBold" />
                     <Button Content="Cancel" Command="{Binding CancelScanCommand}" Padding="12,5" Margin="8,0,0,0" />
+                    <Button Content="Export JSON..." Command="{Binding ExportJsonCommand}" Padding="12,5" Margin="16,0,0,0" />
+                    <Button Content="Export CSV..." Command="{Binding ExportCsvCommand}" Padding="12,5" Margin="6,0,0,0" />
                     <TextBlock Text="{Binding ValidationMessage}" Foreground="#57606A" VerticalAlignment="Center" Margin="12,0,0,0" />
                 </StackPanel>
             </Grid>
+        </Border>
+
+        <!-- Search & filter toolbar -->
+        <Border DockPanel.Dock="Top"
+                BorderBrush="#D0D7DE"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,6"
+                Margin="0,0,0,8"
+                Background="#F6F8FA">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Search:" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,6,0" />
+                <TextBox Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" Width="280" Padding="4,2" />
+                <TextBlock Text="Outcome:" VerticalAlignment="Center" Margin="16,0,6,0" />
+                <ComboBox ItemsSource="{Binding OutcomeFilterOptions}" SelectedItem="{Binding SelectedOutcomeFilter}" Width="150" />
+                <TextBlock Text="Severity:" VerticalAlignment="Center" Margin="16,0,6,0" />
+                <ComboBox ItemsSource="{Binding SeverityFilterOptions}" SelectedItem="{Binding SelectedSeverityFilter}" Width="110" />
+            </StackPanel>
         </Border>
 
         <!-- Scan status & progress bar -->

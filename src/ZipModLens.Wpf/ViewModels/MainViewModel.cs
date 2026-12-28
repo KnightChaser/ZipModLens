@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
 using ZipModLens.Core;
 using ZipModLens.Core.Domain;
+using ZipModLens.Core.Export;
 using ZipModLens.Core.Scanning;
 using ZipModLens.Wpf.Services;
 
@@ -58,6 +59,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private string? _actionError;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportJsonCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportCsvCommand))]
     private ScanSnapshot? _currentSnapshot;
 
     [ObservableProperty]
@@ -65,6 +68,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isShowingPreviousCompletedSnapshot;
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedOutcomeFilter = "All";
+
+    [ObservableProperty]
+    private string _selectedSeverityFilter = "All";
+
+    public IReadOnlyList<string> OutcomeFilterOptions { get; } =
+    [
+        "All",
+        nameof(ReferenceOutcome.Resolved),
+        nameof(ReferenceOutcome.MissingMod),
+        nameof(ReferenceOutcome.MissingResource),
+        nameof(ReferenceOutcome.IncompatibleGame),
+        nameof(ReferenceOutcome.MigrationCandidate),
+        nameof(ReferenceOutcome.Indeterminate)
+    ];
+
+    public IReadOnlyList<string> SeverityFilterOptions { get; } =
+    [
+        "All",
+        nameof(DiagnosticSeverity.Error),
+        nameof(DiagnosticSeverity.Warning),
+        nameof(DiagnosticSeverity.Info)
+    ];
 
     // Overview counts (strictly separated per SPEC)
     [ObservableProperty]
@@ -427,16 +458,142 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RefreshFilteredCollections();
     }
 
+    partial void OnSearchQueryChanged(string value) => RefreshFilteredCollections();
+
+    partial void OnSelectedOutcomeFilterChanged(string value) => RefreshFilteredCollections();
+
+    partial void OnSelectedSeverityFilterChanged(string value) => RefreshFilteredCollections();
+
+    [RelayCommand(CanExecute = nameof(CanExport))]
+    private void ExportJson()
+    {
+        var snapshot = CurrentSnapshot;
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Export Scan Snapshot (JSON)",
+            Filter = "JSON report (*.json)|*.json",
+            DefaultExt = ".json",
+            FileName = $"zipmodlens-report-{snapshot.CompletedAtUtc.ToLocalTime():yyyyMMdd-HHmmss}.json",
+            OverwritePrompt = true
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            ActionError = null;
+            SnapshotExporter.ExportJson(snapshot, dialog.FileName);
+            ProgressText = $"Exported JSON: {Path.GetFileName(dialog.FileName)}";
+        }
+        catch (Exception ex)
+        {
+            ActionError = $"JSON export failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExport))]
+    private void ExportCsv()
+    {
+        var snapshot = CurrentSnapshot;
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Export Scan Snapshot (CSV)",
+            Filter = "CSV report (*.csv)|*.csv",
+            DefaultExt = ".csv",
+            FileName = $"zipmodlens-report-{snapshot.CompletedAtUtc.ToLocalTime():yyyyMMdd-HHmmss}.csv",
+            OverwritePrompt = true
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            ActionError = null;
+            SnapshotExporter.ExportCsv(snapshot, dialog.FileName);
+            ProgressText = $"Exported CSV: {Path.GetFileName(dialog.FileName)}";
+        }
+        catch (Exception ex)
+        {
+            ActionError = $"CSV export failed: {ex.Message}";
+        }
+    }
+
+    private bool CanExport() => CurrentSnapshot is not null;
+
     protected virtual void RefreshFilteredCollections()
     {
-        ReplaceCollection(ModRows, AllModRows);
-        ReplaceCollection(CardRows, AllCardRows);
-        ReplaceCollection(DependencyRows, AllDependencyRows);
-        ReplaceCollection(ReverseLookupRows, AllReverseLookupRows);
-        ReplaceCollection(DiagnosticRows, AllDiagnosticRows);
+        var query = SearchQuery.Trim();
+        var hasQuery = query.Length > 0;
+
+        ReplaceCollection(
+            ModRows,
+            hasQuery
+                ? AllModRows.Where(r =>
+                    ContainsIgnoreCase(r.RelativePath, query)
+                    || ContainsIgnoreCase(r.Guid, query)
+                    || ContainsIgnoreCase(r.Name, query)
+                    || ContainsIgnoreCase(r.Author, query))
+                : AllModRows);
+
+        ReplaceCollection(
+            CardRows,
+            hasQuery
+                ? AllCardRows.Where(r =>
+                    ContainsIgnoreCase(r.RelativePath, query)
+                    || ContainsIgnoreCase(r.Origin, query)
+                    || ContainsIgnoreCase(r.UarPresence, query))
+                : AllCardRows);
+
+        ReplaceCollection(
+            DependencyRows,
+            AllDependencyRows.Where(r =>
+                (SelectedOutcomeFilter == "All" || string.Equals(r.Outcome.ToString(), SelectedOutcomeFilter, StringComparison.Ordinal))
+                && (!hasQuery
+                    || ContainsIgnoreCase(r.CardRelativePath, query)
+                    || ContainsIgnoreCase(r.ModId, query)
+                    || ContainsIgnoreCase(r.Property, query)
+                    || ContainsIgnoreCase(r.ProviderPaths, query)
+                    || ContainsIgnoreCase(r.Explanation, query))));
+
+        ReplaceCollection(
+            ReverseLookupRows,
+            hasQuery
+                ? AllReverseLookupRows.Where(r =>
+                    ContainsIgnoreCase(r.ModId, query)
+                    || r.References.Any(d => ContainsIgnoreCase(d.CardRelativePath, query) || ContainsIgnoreCase(d.Property, query)))
+                : AllReverseLookupRows);
+
+        ReplaceCollection(
+            DiagnosticRows,
+            AllDiagnosticRows.Where(r =>
+                (SelectedSeverityFilter == "All" || string.Equals(r.Severity.ToString(), SelectedSeverityFilter, StringComparison.Ordinal))
+                && (!hasQuery
+                    || ContainsIgnoreCase(r.SourcePath, query)
+                    || ContainsIgnoreCase(r.Message, query)
+                    || ContainsIgnoreCase(r.Code.ToString(), query))));
+
         SelectedCard = CardRows.FirstOrDefault();
         SelectedReverseEntry = ReverseLookupRows.FirstOrDefault();
     }
+
+    private static bool ContainsIgnoreCase(string? source, string value) =>
+        source is not null && source.Contains(value, StringComparison.OrdinalIgnoreCase);
 
     protected static void ReplaceCollection<T>(ObservableCollection<T> target, IEnumerable<T> items)
     {

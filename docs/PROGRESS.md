@@ -1,6 +1,6 @@
 # Implementation ledger
 
-Phase 0 (T00–T03), Phase 1 (T04–T06), Phase 2 (T07–T13), and Phase 3 (T14–T17) are complete; Gate 0 through Gate 3 are **PASS** (private binary sample checks skipped — external samples not present in repo). Phases 4–5 (T18–T23) are pending explicit user authorization.
+Phase 0 (T00–T03), Phase 1 (T04–T06), Phase 2 (T07–T13), Phase 3 (T14–T17), and Phase 4 (T18–T21) are complete; Gate 0 through Gate 4 are **PASS** (private binary sample checks skipped — external samples not present in repo). Phase 5 (T22–T23) is pending explicit user authorization.
 
 Append one row per attempt. Use Pending, In progress, Blocked or Passed. Record skipped checks explicitly.
 
@@ -27,3 +27,4 @@ Append one row per attempt. Use Pending, In progress, Blocked or Passed. Record 
 | T18 | Passed | Implemented `AppSettingsStore`, `MainViewModel` (CommunityToolkit.Mvvm, game/separate root picker, validation, 6-section navigation), and WPF `MainWindow` shell | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (90 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T19 |
 | T19 | Passed | Implemented `ScanSessionController` (monotonic scan sequence, cancellation shutdown, immediate restart stale-ID rejection, previous completed snapshot preservation), wired WPF Scan/Cancel/Progress, and added `ScanSessionControllerTests` | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (93 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T20 |
 | T20 | Passed | Implemented `ViewRows` projections and all six WPF views (Overview, Mod Inventory, Card Details with drill-down, Dependencies, Reverse Lookup with drill-down, Diagnostics) with separate `ScanError` and dismissible `ActionError` banners | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (93 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Proceed to T21 |
+| T21 | Passed | Implemented `SnapshotExporter` (schemaVersion 1 JSON with raw values, UTF-8 CSV with spreadsheet formula neutralization and failed-file diagnostic rows, atomic temp-file writes strictly outside input trees), `SnapshotExporterTests`, and WPF search/outcome/severity filters + SaveFileDialog overwrite-prompt export | `dotnet build -c Release` (0 warnings, 0 errors) and `dotnet test -c Release` (95 passed, 0 failed, 0 skipped) on Windows x64 / .NET 10.0.405 | None | Stop at Phase 4 boundary (Gate 4 PASS) and await user authorization for Phase 5 |
