@@ -43,11 +43,26 @@
                 <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding CardsRoot, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding UseSeparateRoots}" Margin="6,2" Padding="4" />
                 <Button Grid.Row="2" Grid.Column="2" Content="Browse..." Command="{Binding BrowseCardsRootCommand}" Padding="10,4" Margin="4,2" HorizontalAlignment="Left" />
 
-                <TextBlock Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3"
-                           Text="{Binding ValidationMessage}"
-                           Foreground="#57606A"
-                           Margin="0,6,0,0" />
+                <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,8,0,0">
+                    <Button Content="Scan (Read-Only)" Command="{Binding StartScanCommand}" Padding="14,5" FontWeight="SemiBold" />
+                    <Button Content="Cancel" Command="{Binding CancelScanCommand}" Padding="12,5" Margin="8,0,0,0" />
+                    <TextBlock Text="{Binding ValidationMessage}" Foreground="#57606A" VerticalAlignment="Center" Margin="12,0,0,0" />
+                </StackPanel>
             </Grid>
+        </Border>
+
+        <!-- Scan status & progress bar -->
+        <Border DockPanel.Dock="Top"
+                BorderBrush="#D0D7DE"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,6"
+                Margin="0,0,0,8"
+                Background="#FFFFFF">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding ProgressText}" Foreground="#0969DA" FontWeight="SemiBold" Margin="12,0,0,0" />
+                <TextBlock Text="{Binding ScanStatusBanner}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            </DockPanel>
         </Border>
 
         <!-- Primary 6-section navigation -->

@@ -13,8 +13,11 @@ namespace ZipModLens.Wpf.ViewModels;
 /// Primary MVVM view model managing root selection, validation, navigation, scan lifecycle,
 /// view filtering, and explicit report export.
 /// </summary>
-public partial class MainViewModel : ObservableObject
+public partial class MainViewModel : ObservableObject, IDisposable
 {
+    private readonly ScanSessionController _scanController = new();
+    private long _lastProgressTickMs;
+
     [ObservableProperty]
     private string _gameRoot = string.Empty;
 
@@ -31,10 +34,36 @@ public partial class MainViewModel : ObservableObject
     private string _validationMessage = "Select an HS2 DX game root or separate mods and cards folders.";
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartScanCommand))]
     private bool _hasValidScope;
 
     [ObservableProperty]
     private int _selectedTabIndex;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelScanCommand))]
+    private bool _isScanning;
+
+    [ObservableProperty]
+    private string _scanStatusBanner = "No scan run yet.";
+
+    [ObservableProperty]
+    private string _progressText = string.Empty;
+
+    [ObservableProperty]
+    private string? _scanError;
+
+    [ObservableProperty]
+    private string? _actionError;
+
+    [ObservableProperty]
+    private ScanSnapshot? _currentSnapshot;
+
+    [ObservableProperty]
+    private ScanSnapshot? _previousCompletedSnapshot;
+
+    [ObservableProperty]
+    private bool _isShowingPreviousCompletedSnapshot;
 
     public string WindowTitle => $"{CoreMetadata.ProductName} v{CoreMetadata.SpecificationVersion} (Read-Only Static Analyzer)";
 
@@ -119,6 +148,103 @@ public partial class MainViewModel : ObservableObject
             UseSeparateRoots = true;
             CardsRoot = selected;
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartScan))]
+    private async Task StartScanAsync()
+    {
+        var scope = TryBuildCurrentScope();
+        if (scope is null)
+        {
+            return;
+        }
+
+        ScanError = null;
+        IsScanning = true;
+        IsShowingPreviousCompletedSnapshot = false;
+        ScanStatusBanner = "Scanning...";
+        ProgressText = "Starting scan...";
+        _lastProgressTickMs = 0;
+
+        var progress = new Progress<ScanProgress>(p =>
+        {
+            var now = Environment.TickCount64;
+            if (p.Processed == 0 || p.Processed == p.Total || now - _lastProgressTickMs >= 50)
+            {
+                _lastProgressTickMs = now;
+                ProgressText = p.Total > 0
+                    ? $"{p.Phase}: {p.Processed} / {p.Total}"
+                    : p.Phase;
+            }
+        });
+
+        var outcome = await _scanController.StartScanAsync(scope, progress);
+        if (outcome.Sequence != _scanController.ActiveSequence)
+        {
+            return;
+        }
+
+        IsScanning = false;
+
+        if (outcome.State == ScanCompletionState.Cancelled)
+        {
+            ProgressText = "Cancelled.";
+            PreviousCompletedSnapshot = _scanController.PreviousCompletedSnapshot;
+            IsShowingPreviousCompletedSnapshot = PreviousCompletedSnapshot is not null;
+            ScanStatusBanner = PreviousCompletedSnapshot is not null
+                ? $"Scan cancelled. Showing previous completed snapshot from {PreviousCompletedSnapshot.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}."
+                : "Scan cancelled. No completed snapshot available.";
+            return;
+        }
+
+        if (outcome.ErrorMessage is not null)
+        {
+            ScanError = $"Scan failed: {outcome.ErrorMessage}";
+            ScanStatusBanner = "Scan failed with an unexpected error.";
+            ProgressText = string.Empty;
+            return;
+        }
+
+        if (outcome.Snapshot is not null)
+        {
+            CurrentSnapshot = outcome.Snapshot;
+            PreviousCompletedSnapshot = _scanController.PreviousCompletedSnapshot;
+            IsShowingPreviousCompletedSnapshot = false;
+            ScanStatusBanner = outcome.Snapshot.CompletionState switch
+            {
+                ScanCompletionState.Completed =>
+                    $"Completed at {outcome.Snapshot.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} — {outcome.Snapshot.ModFileCounts.Succeeded} mod(s), {outcome.Snapshot.CardFileCounts.Succeeded} card(s), {outcome.Snapshot.Decisions.Length} reference(s).",
+                ScanCompletionState.Partial =>
+                    $"PARTIAL scan at {outcome.Snapshot.CompletedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} — some files or directories failed; negative results may be indeterminate.",
+                _ => "Scan cancelled."
+            };
+            ProgressText = string.Empty;
+            OnSnapshotUpdated(outcome.Snapshot);
+        }
+    }
+
+    private bool CanStartScan() => HasValidScope;
+
+    [RelayCommand(CanExecute = nameof(CanCancelScan))]
+    private async Task CancelScanAsync()
+    {
+        ProgressText = "Cancelling...";
+        await _scanController.CancelAsync();
+    }
+
+    private bool CanCancelScan() => IsScanning;
+
+    [RelayCommand]
+    private void DismissActionError() => ActionError = null;
+
+    protected virtual void OnSnapshotUpdated(ScanSnapshot snapshot)
+    {
+    }
+
+    public void Dispose()
+    {
+        _scanController.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     public ScanScope? TryBuildCurrentScope()
