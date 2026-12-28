@@ -74,7 +74,7 @@ public static class UarReader
             {
                 throw;
             }
-            catch (Exception ex) when (ex is MessagePackSerializationException or EndOfStreamException or InvalidOperationException)
+            catch (Exception ex) when (ex is MessagePackSerializationException or EndOfStreamException or InvalidOperationException or OverflowException or DecoderFallbackException)
             {
                 isComplete = false;
                 diagnostics.Add(new Diagnostic(

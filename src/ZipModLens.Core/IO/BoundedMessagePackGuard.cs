@@ -199,7 +199,7 @@ public static class BoundedMessagePackGuard
         {
             throw;
         }
-        catch (Exception ex) when (ex is MessagePackSerializationException or EndOfStreamException or InvalidOperationException)
+        catch (Exception ex) when (ex is MessagePackSerializationException or EndOfStreamException or InvalidOperationException or OverflowException)
         {
             throw new BoundedInputException(
                 DiagnosticCode.ParseError,

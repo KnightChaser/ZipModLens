@@ -77,6 +77,24 @@ public static class ManifestReader
                 DiagnosticStage.Manifest,
                 $"Failed to parse manifest.xml: {ex.Message}"));
         }
+        catch (System.Text.DecoderFallbackException ex)
+        {
+            return Failed(new Diagnostic(
+                DiagnosticCode.ParseError,
+                DiagnosticSeverity.Error,
+                sourcePath,
+                DiagnosticStage.Manifest,
+                $"Invalid text encoding in manifest.xml: {ex.Message}"));
+        }
+        catch (IOException ex)
+        {
+            return Failed(new Diagnostic(
+                DiagnosticCode.IoError,
+                DiagnosticSeverity.Error,
+                sourcePath,
+                DiagnosticStage.Manifest,
+                $"I/O error while reading manifest.xml: {ex.Message}"));
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
 

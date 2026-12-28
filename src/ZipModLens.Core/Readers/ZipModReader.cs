@@ -185,6 +185,15 @@ public static class ZipModReader
                     DiagnosticStage.Archive,
                     $"Failed to decompress manifest.xml: {ex.Message}"));
             }
+            catch (NotSupportedException ex)
+            {
+                return Failed(new Diagnostic(
+                    DiagnosticCode.UnsupportedFormat,
+                    DiagnosticSeverity.Error,
+                    sourcePath,
+                    DiagnosticStage.Archive,
+                    $"Unsupported ZIP entry format for manifest.xml: {ex.Message}"));
+            }
 
             selectedCsvArchiveEntries.Sort(static (a, b) =>
                 StringComparer.OrdinalIgnoreCase.Compare(a.NormalizedPath, b.NormalizedPath));
@@ -218,6 +227,16 @@ public static class ZipModReader
                         DiagnosticStage.CsvList,
                         $"Failed to decompress CSV entry '{normalizedPath}': {ex.Message}"));
                 }
+                catch (NotSupportedException ex)
+                {
+                    hasCsvReadFailure = true;
+                    diagnostics.Add(new Diagnostic(
+                        DiagnosticCode.UnsupportedFormat,
+                        DiagnosticSeverity.Error,
+                        $"{sourcePath}!/{normalizedPath}",
+                        DiagnosticStage.CsvList,
+                        $"Unsupported ZIP entry format for CSV '{normalizedPath}': {ex.Message}"));
+                }
             }
 
             return new ZipModReadResult(
@@ -238,6 +257,15 @@ public static class ZipModReader
                 sourcePath,
                 DiagnosticStage.Archive,
                 $"Archive is corrupt or not a valid ZIP file: {ex.Message}"));
+        }
+        catch (NotSupportedException ex)
+        {
+            return Failed(new Diagnostic(
+                DiagnosticCode.UnsupportedFormat,
+                DiagnosticSeverity.Error,
+                sourcePath,
+                DiagnosticStage.Archive,
+                $"Archive uses an unsupported ZIP feature: {ex.Message}"));
         }
         catch (IOException ex)
         {

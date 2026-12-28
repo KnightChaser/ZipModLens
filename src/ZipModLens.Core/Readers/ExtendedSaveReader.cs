@@ -201,7 +201,7 @@ public static class ExtendedSaveReader
         {
             throw;
         }
-        catch (Exception ex) when (ex is MessagePackSerializationException or EndOfStreamException or InvalidOperationException)
+        catch (Exception ex) when (ex is MessagePackSerializationException or EndOfStreamException or InvalidOperationException or OverflowException or DecoderFallbackException)
         {
             return Failed(new Diagnostic(
                 DiagnosticCode.ParseError,

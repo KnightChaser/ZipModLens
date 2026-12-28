@@ -358,6 +358,28 @@ public static class HS2CardReader
         {
             return Failed(ex.ToDiagnostic());
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (OverflowException ex)
+        {
+            return Failed(new Diagnostic(
+                DiagnosticCode.ParseError,
+                DiagnosticSeverity.Error,
+                sourcePath,
+                DiagnosticStage.CardEnvelope,
+                $"Numeric overflow while parsing card envelope: {ex.Message}"));
+        }
+        catch (IOException ex)
+        {
+            return Failed(new Diagnostic(
+                DiagnosticCode.IoError,
+                DiagnosticSeverity.Error,
+                sourcePath,
+                DiagnosticStage.CardEnvelope,
+                $"I/O error while reading card envelope: {ex.Message}"));
+        }
     }
 
     private static ImmutableArray<BlockDescriptor> ParseBlockHeader(
@@ -462,7 +484,7 @@ public static class HS2CardReader
         {
             throw;
         }
-        catch (Exception ex) when (ex is MessagePackSerializationException or EndOfStreamException or InvalidOperationException)
+        catch (Exception ex) when (ex is MessagePackSerializationException or EndOfStreamException or InvalidOperationException or OverflowException or System.Text.DecoderFallbackException)
         {
             throw new BoundedInputException(
                 DiagnosticCode.ParseError,
