@@ -7,5 +7,6 @@
 
   <ItemGroup>
     <PackageReference Include="MessagePack" Version="3.1.13" />
+    <InternalsVisibleTo Include="ZipModLens.Core.Tests" />
   </ItemGroup>
 </Project>

@@ -119,10 +119,37 @@ public static class ModScanner
         string modsRoot,
         InputLimits? limits = null,
         IProgress<(int Processed, int Total)>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ScanDirectory(
+            modsRoot,
+            limits,
+            progress,
+            maxDegreeOfParallelism: null,
+            globalConcurrencyGate: null,
+            cancellationToken);
+
+    public static ModInventory ScanDirectory(
+        string modsRoot,
+        InputLimits? limits,
+        IProgress<(int Processed, int Total)>? progress,
+        int? maxDegreeOfParallelism,
+        SemaphoreSlim? globalConcurrencyGate = null,
+        CancellationToken cancellationToken = default) =>
+        ScanDirectoryCore(modsRoot, limits, progress, maxDegreeOfParallelism, globalConcurrencyGate, onEnterFile: null, onExitFile: null, cancellationToken);
+
+    internal static ModInventory ScanDirectoryCore(
+        string modsRoot,
+        InputLimits? limits,
+        IProgress<(int Processed, int Total)>? progress,
+        int? maxDegreeOfParallelism,
+        SemaphoreSlim? globalConcurrencyGate,
+        Action? onEnterFile,
+        Action? onExitFile,
+        CancellationToken cancellationToken)
     {
         var activeLimits = limits ?? InputLimits.Default;
         activeLimits.Validate();
+        var effectiveDop = Math.Max(1, maxDegreeOfParallelism ?? ScanConcurrencyOptions.Default.MaxModConcurrency);
 
         var discovery = SafeDirectoryEnumerator.EnumerateFiles(
             modsRoot,
@@ -175,14 +202,35 @@ public static class ModScanner
 
         var parallelOptions = new ParallelOptions
         {
-            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 16),
+            MaxDegreeOfParallelism = effectiveDop,
             CancellationToken = cancellationToken
         };
 
         Parallel.For(0, total, parallelOptions, i =>
         {
             var file = discovery.Files[i];
-            rawResults[i] = ScanSingleArchive(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
+            if (globalConcurrencyGate is not null)
+            {
+                globalConcurrencyGate.Wait(cancellationToken);
+            }
+
+            try
+            {
+                onEnterFile?.Invoke();
+                try
+                {
+                    rawResults[i] = ScanSingleArchive(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
+                }
+                finally
+                {
+                    onExitFile?.Invoke();
+                }
+            }
+            finally
+            {
+                globalConcurrencyGate?.Release();
+            }
+
             var done = Interlocked.Increment(ref processed);
             ReportSerialized(done, force: done == total);
         });

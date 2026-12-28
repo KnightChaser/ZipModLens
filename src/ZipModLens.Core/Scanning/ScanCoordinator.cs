@@ -40,11 +40,38 @@ public static class ScanCoordinator
         ScanScope scope,
         InputLimits? limits = null,
         IProgress<ScanProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunAsync(scope, limits, concurrency: null, progress, cancellationToken);
+
+    /// <summary>
+    /// Runs a full read-only scan asynchronously with explicit bounded concurrency controls
+    /// and returns an immutable <see cref="ScanSnapshot"/>.
+    /// </summary>
+    public static Task<ScanSnapshot> RunAsync(
+        ScanScope scope,
+        InputLimits? limits,
+        ScanConcurrencyOptions? concurrency,
+        IProgress<ScanProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        RunCoreAsync(scope, limits, concurrency, progress, onEnterMod: null, onExitMod: null, onEnterCard: null, onExitCard: null, cancellationToken);
+
+    internal static Task<ScanSnapshot> RunCoreAsync(
+        ScanScope scope,
+        InputLimits? limits,
+        ScanConcurrencyOptions? concurrency,
+        IProgress<ScanProgress>? progress,
+        Action? onEnterMod,
+        Action? onExitMod,
+        Action? onEnterCard,
+        Action? onExitCard,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
         var activeLimits = limits ?? InputLimits.Default;
         activeLimits.Validate();
+
+        var activeConcurrency = concurrency ?? ScanConcurrencyOptions.Default;
+        activeConcurrency.Validate();
 
         var scanId = Guid.NewGuid();
 
@@ -54,6 +81,9 @@ public static class ScanCoordinator
 
             var publisher = new ScanProgressPublisher(scanId, progress);
             using var cancelReg = cancellationToken.Register(publisher.Stop);
+            using var globalGate = new SemaphoreSlim(activeConcurrency.MaxTotalConcurrency, activeConcurrency.MaxTotalConcurrency);
+            var modDop = Math.Min(activeConcurrency.MaxModConcurrency, activeConcurrency.MaxTotalConcurrency);
+            var cardDop = Math.Min(activeConcurrency.MaxCardConcurrency, activeConcurrency.MaxTotalConcurrency);
 
             try
             {
@@ -95,16 +125,62 @@ public static class ScanCoordinator
                         }
                     });
 
-                var modTask = Task.Run(
-                    () => ModScanner.ScanDirectory(scope.ModsRoot, activeLimits, modProgress, cancellationToken),
-                    cancellationToken);
-                var cardTask = Task.Run(
-                    () => CardScanner.ScanDirectory(scope.CardsRoot, activeLimits, cardProgress, cancellationToken),
-                    cancellationToken);
+                ModInventory inventory;
+                CardScanResult cardScan;
 
-                await Task.WhenAll(modTask, cardTask).ConfigureAwait(false);
-                var inventory = modTask.Result;
-                var cardScan = cardTask.Result;
+                if (activeConcurrency.SchedulingMode == ScanSchedulingMode.Sequential)
+                {
+                    inventory = ModScanner.ScanDirectoryCore(
+                        scope.ModsRoot,
+                        activeLimits,
+                        modProgress,
+                        modDop,
+                        globalGate,
+                        onEnterMod,
+                        onExitMod,
+                        cancellationToken);
+
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    cardScan = CardScanner.ScanDirectoryCore(
+                        scope.CardsRoot,
+                        activeLimits,
+                        cardProgress,
+                        cardDop,
+                        globalGate,
+                        onEnterCard,
+                        onExitCard,
+                        cancellationToken);
+                }
+                else
+                {
+                    var modTask = Task.Run(
+                        () => ModScanner.ScanDirectoryCore(
+                            scope.ModsRoot,
+                            activeLimits,
+                            modProgress,
+                            modDop,
+                            globalGate,
+                            onEnterMod,
+                            onExitMod,
+                            cancellationToken),
+                        cancellationToken);
+                    var cardTask = Task.Run(
+                        () => CardScanner.ScanDirectoryCore(
+                            scope.CardsRoot,
+                            activeLimits,
+                            cardProgress,
+                            cardDop,
+                            globalGate,
+                            onEnterCard,
+                            onExitCard,
+                            cancellationToken),
+                        cancellationToken);
+
+                    await Task.WhenAll(modTask, cardTask).ConfigureAwait(false);
+                    inventory = modTask.Result;
+                    cardScan = cardTask.Result;
+                }
 
                 cancellationToken.ThrowIfCancellationRequested();
                 publisher.FlushScanningFinal();

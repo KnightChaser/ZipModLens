@@ -24,10 +24,37 @@ public static class CardScanner
         string cardsRoot,
         InputLimits? limits = null,
         IProgress<(int Processed, int Total)>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ScanDirectory(
+            cardsRoot,
+            limits,
+            progress,
+            maxDegreeOfParallelism: null,
+            globalConcurrencyGate: null,
+            cancellationToken);
+
+    public static CardScanResult ScanDirectory(
+        string cardsRoot,
+        InputLimits? limits,
+        IProgress<(int Processed, int Total)>? progress,
+        int? maxDegreeOfParallelism,
+        SemaphoreSlim? globalConcurrencyGate = null,
+        CancellationToken cancellationToken = default) =>
+        ScanDirectoryCore(cardsRoot, limits, progress, maxDegreeOfParallelism, globalConcurrencyGate, onEnterFile: null, onExitFile: null, cancellationToken);
+
+    internal static CardScanResult ScanDirectoryCore(
+        string cardsRoot,
+        InputLimits? limits,
+        IProgress<(int Processed, int Total)>? progress,
+        int? maxDegreeOfParallelism,
+        SemaphoreSlim? globalConcurrencyGate,
+        Action? onEnterFile,
+        Action? onExitFile,
+        CancellationToken cancellationToken)
     {
         var activeLimits = limits ?? InputLimits.Default;
         activeLimits.Validate();
+        var effectiveDop = Math.Max(1, maxDegreeOfParallelism ?? ScanConcurrencyOptions.Default.MaxCardConcurrency);
 
         var discovery = SafeDirectoryEnumerator.EnumerateFiles(
             cardsRoot,
@@ -80,14 +107,35 @@ public static class CardScanner
 
         var parallelOptions = new ParallelOptions
         {
-            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 16),
+            MaxDegreeOfParallelism = effectiveDop,
             CancellationToken = cancellationToken
         };
 
         Parallel.For(0, total, parallelOptions, i =>
         {
             var file = discovery.Files[i];
-            rawResults[i] = ScanSingleCard(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
+            if (globalConcurrencyGate is not null)
+            {
+                globalConcurrencyGate.Wait(cancellationToken);
+            }
+
+            try
+            {
+                onEnterFile?.Invoke();
+                try
+                {
+                    rawResults[i] = ScanSingleCard(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
+                }
+                finally
+                {
+                    onExitFile?.Invoke();
+                }
+            }
+            finally
+            {
+                globalConcurrencyGate?.Release();
+            }
+
             var done = Interlocked.Increment(ref processed);
             ReportSerialized(done, force: done == total);
         });
