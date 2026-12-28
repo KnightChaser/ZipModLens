@@ -91,12 +91,12 @@ public static partial class SnapshotExporter
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         EnsureOutsideInputTrees(outputPath, snapshot.Scope);
-        _ = options ?? ExportOptions.Default;
+        var activeOptions = options ?? ExportOptions.Default;
 
         WriteAtomicFile(outputPath, tempStream =>
         {
             using var writer = new StreamWriter(tempStream, Utf8NoBom, bufferSize: 65536, leaveOpen: true);
-            WriteCsvRowsSync(writer, snapshot);
+            WriteCsvRowsSync(writer, snapshot, activeOptions.IncludeAbsolutePaths);
             writer.Flush();
         });
     }
@@ -113,7 +113,7 @@ public static partial class SnapshotExporter
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         EnsureOutsideInputTrees(outputPath, snapshot.Scope);
-        _ = options ?? ExportOptions.Default;
+        var activeOptions = options ?? ExportOptions.Default;
         cancellationToken.ThrowIfCancellationRequested();
 
         await WriteAtomicFileAsync(
@@ -121,7 +121,7 @@ public static partial class SnapshotExporter
             async (tempStream, ct) =>
             {
                 await using var writer = new StreamWriter(tempStream, Utf8NoBom, bufferSize: 65536, leaveOpen: true);
-                await WriteCsvRowsAsync(writer, snapshot, ct).ConfigureAwait(false);
+                await WriteCsvRowsAsync(writer, snapshot, activeOptions.IncludeAbsolutePaths, ct).ConfigureAwait(false);
                 await writer.FlushAsync(ct).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
@@ -369,25 +369,26 @@ public static partial class SnapshotExporter
         return false;
     }
 
-    private static void WriteCsvRowsSync(TextWriter writer, ScanSnapshot snapshot)
+    private static void WriteCsvRowsSync(TextWriter writer, ScanSnapshot snapshot, bool includeAbs)
     {
         var lineBuffer = new StringBuilder(256);
         writer.WriteLine("scanState,cardPath,modId,categoryNo,slot,property,outcome,providerPath,diagnosticCode");
 
         var scanState = snapshot.CompletionState.ToString();
+        var scope = snapshot.Scope;
 
         foreach (var d in snapshot.Decisions)
         {
             FormatCsvRow(
                 lineBuffer,
                 scanState,
-                d.CardRelativePath,
+                SanitizeRelativePath(d.CardRelativePath, scope, includeAbs),
                 d.Reference.RawModId,
                 d.Reference.CategoryNo.ToString(CultureInfo.InvariantCulture),
                 d.Reference.Slot.ToString(CultureInfo.InvariantCulture),
                 d.Reference.Property ?? string.Empty,
                 d.Outcome.ToString(),
-                string.Join("; ", d.EvidenceProviderPaths),
+                string.Join("; ", d.EvidenceProviderPaths.Select(p => SanitizeRelativePath(p, scope, includeAbs))),
                 string.Join("; ", d.DiagnosticCodes));
             writer.WriteLine(lineBuffer);
         }
@@ -401,7 +402,7 @@ public static partial class SnapshotExporter
             FormatCsvRow(
                 lineBuffer,
                 scanState,
-                failedCard.RelativePath,
+                SanitizeRelativePath(failedCard.RelativePath, scope, includeAbs),
                 string.Empty,
                 string.Empty,
                 string.Empty,
@@ -427,7 +428,7 @@ public static partial class SnapshotExporter
                 string.Empty,
                 string.Empty,
                 "ModFailed",
-                failedMod.RelativePath,
+                SanitizeRelativePath(failedMod.RelativePath, scope, includeAbs),
                 codes);
             writer.WriteLine(lineBuffer);
         }
@@ -450,18 +451,19 @@ public static partial class SnapshotExporter
                 string.Empty,
                 string.Empty,
                 "ModIncompleteCoverage",
-                incompleteMod.RelativePath,
+                SanitizeRelativePath(incompleteMod.RelativePath, scope, includeAbs),
                 codes);
             writer.WriteLine(lineBuffer);
         }
     }
 
-    private static async Task WriteCsvRowsAsync(StreamWriter writer, ScanSnapshot snapshot, CancellationToken cancellationToken)
+    private static async Task WriteCsvRowsAsync(StreamWriter writer, ScanSnapshot snapshot, bool includeAbs, CancellationToken cancellationToken)
     {
         var lineBuffer = new StringBuilder(256);
         await writer.WriteLineAsync("scanState,cardPath,modId,categoryNo,slot,property,outcome,providerPath,diagnosticCode".AsMemory(), cancellationToken).ConfigureAwait(false);
 
         var scanState = snapshot.CompletionState.ToString();
+        var scope = snapshot.Scope;
 
         foreach (var d in snapshot.Decisions)
         {
@@ -469,13 +471,13 @@ public static partial class SnapshotExporter
             FormatCsvRow(
                 lineBuffer,
                 scanState,
-                d.CardRelativePath,
+                SanitizeRelativePath(d.CardRelativePath, scope, includeAbs),
                 d.Reference.RawModId,
                 d.Reference.CategoryNo.ToString(CultureInfo.InvariantCulture),
                 d.Reference.Slot.ToString(CultureInfo.InvariantCulture),
                 d.Reference.Property ?? string.Empty,
                 d.Outcome.ToString(),
-                string.Join("; ", d.EvidenceProviderPaths),
+                string.Join("; ", d.EvidenceProviderPaths.Select(p => SanitizeRelativePath(p, scope, includeAbs))),
                 string.Join("; ", d.DiagnosticCodes));
             await writer.WriteLineAsync(lineBuffer, cancellationToken).ConfigureAwait(false);
         }
@@ -490,7 +492,7 @@ public static partial class SnapshotExporter
             FormatCsvRow(
                 lineBuffer,
                 scanState,
-                failedCard.RelativePath,
+                SanitizeRelativePath(failedCard.RelativePath, scope, includeAbs),
                 string.Empty,
                 string.Empty,
                 string.Empty,
@@ -517,7 +519,7 @@ public static partial class SnapshotExporter
                 string.Empty,
                 string.Empty,
                 "ModFailed",
-                failedMod.RelativePath,
+                SanitizeRelativePath(failedMod.RelativePath, scope, includeAbs),
                 codes);
             await writer.WriteLineAsync(lineBuffer, cancellationToken).ConfigureAwait(false);
         }
@@ -541,7 +543,7 @@ public static partial class SnapshotExporter
                 string.Empty,
                 string.Empty,
                 "ModIncompleteCoverage",
-                incompleteMod.RelativePath,
+                SanitizeRelativePath(incompleteMod.RelativePath, scope, includeAbs),
                 codes);
             await writer.WriteLineAsync(lineBuffer, cancellationToken).ConfigureAwait(false);
         }
