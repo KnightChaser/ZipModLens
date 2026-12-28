@@ -37,7 +37,46 @@ public static class CardScanner
         var total = discovery.Files.Length;
         var rawResults = new FileResult<CardDocument>[total];
         var processed = 0;
+        var progressGate = new object();
+        var lastReportedDone = -1;
         long lastReportTick = 0;
+
+        void ReportSerialized(int currentDone, bool force)
+        {
+            if (progress is null)
+            {
+                return;
+            }
+
+            if (!force)
+            {
+                var now = Environment.TickCount64;
+                var prev = Volatile.Read(ref lastReportTick);
+                if (now - prev < 50 || Interlocked.CompareExchange(ref lastReportTick, now, prev) != prev)
+                {
+                    return;
+                }
+            }
+
+            lock (progressGate)
+            {
+                var actual = Math.Max(Volatile.Read(ref processed), currentDone);
+                if (!force && actual <= lastReportedDone)
+                {
+                    return;
+                }
+
+                if (actual < lastReportedDone)
+                {
+                    actual = lastReportedDone;
+                }
+
+                lastReportedDone = actual;
+                progress.Report((actual, total));
+            }
+        }
+
+        ReportSerialized(0, force: true);
 
         var parallelOptions = new ParallelOptions
         {
@@ -50,16 +89,10 @@ public static class CardScanner
             var file = discovery.Files[i];
             rawResults[i] = ScanSingleCard(file.FullPath, file.RelativePath, activeLimits, cancellationToken);
             var done = Interlocked.Increment(ref processed);
-            if (progress is not null)
-            {
-                var now = Environment.TickCount64;
-                var prev = Volatile.Read(ref lastReportTick);
-                if (done == total || (now - prev >= 50 && Interlocked.CompareExchange(ref lastReportTick, now, prev) == prev))
-                {
-                    progress.Report((done, total));
-                }
-            }
+            ReportSerialized(done, force: done == total);
         });
+
+        ReportSerialized(total, force: true);
 
         var succeeded = 0;
         var failed = 0;

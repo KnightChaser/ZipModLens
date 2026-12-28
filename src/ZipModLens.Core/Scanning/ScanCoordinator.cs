@@ -52,94 +52,101 @@ public static class ScanCoordinator
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var modsDone = 0;
-            var modsTotal = 0;
-            var cardsDone = 0;
-            var cardsTotal = 0;
+            var publisher = new ScanProgressPublisher(scanId, progress);
+            using var cancelReg = cancellationToken.Register(publisher.Stop);
 
-            void ReportCombinedProgress()
+            try
             {
-                if (progress is null)
-                {
-                    return;
-                }
+                publisher.ReportPhase("Discovering mods & cards", 0, 0);
 
-                var mDone = Volatile.Read(ref modsDone);
-                var mTot = Volatile.Read(ref modsTotal);
-                var cDone = Volatile.Read(ref cardsDone);
-                var cTot = Volatile.Read(ref cardsTotal);
-                progress.Report(new ScanProgress(
-                    scanId,
-                    $"Scanning mods ({mDone}/{mTot}) & cards ({cDone}/{cTot})",
-                    mDone + cDone,
-                    mTot + cTot));
+                var modLastSeen = 0;
+                var modTotalReported = 0;
+                var modProgress = progress is null
+                    ? null
+                    : new DirectProgress<(int Processed, int Total)>(p =>
+                    {
+                        if (Interlocked.Exchange(ref modTotalReported, 1) == 0)
+                        {
+                            publisher.SetModTotal(p.Total);
+                        }
+
+                        var delta = p.Processed - Interlocked.Exchange(ref modLastSeen, p.Processed);
+                        for (var k = 0; k < delta; k++)
+                        {
+                            publisher.IncrementModProcessed();
+                        }
+                    });
+
+                var cardLastSeen = 0;
+                var cardTotalReported = 0;
+                var cardProgress = progress is null
+                    ? null
+                    : new DirectProgress<(int Processed, int Total)>(p =>
+                    {
+                        if (Interlocked.Exchange(ref cardTotalReported, 1) == 0)
+                        {
+                            publisher.SetCardTotal(p.Total);
+                        }
+
+                        var delta = p.Processed - Interlocked.Exchange(ref cardLastSeen, p.Processed);
+                        for (var k = 0; k < delta; k++)
+                        {
+                            publisher.IncrementCardProcessed();
+                        }
+                    });
+
+                var modTask = Task.Run(
+                    () => ModScanner.ScanDirectory(scope.ModsRoot, activeLimits, modProgress, cancellationToken),
+                    cancellationToken);
+                var cardTask = Task.Run(
+                    () => CardScanner.ScanDirectory(scope.CardsRoot, activeLimits, cardProgress, cancellationToken),
+                    cancellationToken);
+
+                await Task.WhenAll(modTask, cardTask).ConfigureAwait(false);
+                var inventory = modTask.Result;
+                var cardScan = cardTask.Result;
+
+                cancellationToken.ThrowIfCancellationRequested();
+                publisher.FlushScanningFinal();
+
+                publisher.ReportPhase("Resolving dependencies", 0, cardScan.Files.Length);
+                var decisions = DependencyResolver.ResolveAll(inventory, cardScan.Files, cancellationToken);
+                var reverseIndex = ReverseLookupBuilder.Build(decisions);
+                publisher.ReportPhase("Resolving dependencies", cardScan.Files.Length, cardScan.Files.Length);
+
+                var scanDiagnostics = inventory.DiscoveryDiagnostics.AddRange(cardScan.DiscoveryDiagnostics);
+                var completeness = new ScanCompleteness(
+                    IsProviderDiscoveryComplete: inventory.IsProviderDiscoveryComplete,
+                    IsResourceCoverageComplete: inventory.IsResourceCoverageComplete,
+                    IsCardDiscoveryComplete: cardScan.IsDiscoveryComplete && cardScan.Counts.Failed == 0,
+                    IncompleteResourceCoverageArchiveCount: inventory.IncompleteResourceCoverageArchiveCount);
+
+                var isFullyComplete = completeness.IsProviderDiscoveryComplete
+                    && completeness.IsResourceCoverageComplete
+                    && completeness.IsCardDiscoveryComplete;
+
+                var completionState = isFullyComplete
+                    ? ScanCompletionState.Completed
+                    : ScanCompletionState.Partial;
+
+                return new ScanSnapshot(
+                    ScanId: scanId,
+                    CompletedAtUtc: DateTimeOffset.UtcNow,
+                    Scope: scope,
+                    CompletionState: completionState,
+                    ModFileCounts: inventory.Counts,
+                    CardFileCounts: cardScan.Counts,
+                    ModFiles: inventory.Files,
+                    CardFiles: cardScan.Files,
+                    Decisions: decisions,
+                    ReverseIndex: reverseIndex,
+                    ScanDiagnostics: scanDiagnostics,
+                    Completeness: completeness);
             }
-
-            progress?.Report(new ScanProgress(scanId, "Discovering mods & cards", 0, 0));
-
-            var modProgress = progress is null
-                ? null
-                : new DirectProgress<(int Processed, int Total)>(p =>
-                {
-                    Volatile.Write(ref modsDone, p.Processed);
-                    Volatile.Write(ref modsTotal, p.Total);
-                    ReportCombinedProgress();
-                });
-
-            var cardProgress = progress is null
-                ? null
-                : new DirectProgress<(int Processed, int Total)>(p =>
-                {
-                    Volatile.Write(ref cardsDone, p.Processed);
-                    Volatile.Write(ref cardsTotal, p.Total);
-                    ReportCombinedProgress();
-                });
-
-            var modTask = Task.Run(
-                () => ModScanner.ScanDirectory(scope.ModsRoot, activeLimits, modProgress, cancellationToken),
-                cancellationToken);
-            var cardTask = Task.Run(
-                () => CardScanner.ScanDirectory(scope.CardsRoot, activeLimits, cardProgress, cancellationToken),
-                cancellationToken);
-
-            await Task.WhenAll(modTask, cardTask).ConfigureAwait(false);
-            var inventory = modTask.Result;
-            var cardScan = cardTask.Result;
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            progress?.Report(new ScanProgress(scanId, "Resolving dependencies", 0, cardScan.Files.Length));
-            var decisions = DependencyResolver.ResolveAll(inventory, cardScan.Files, cancellationToken);
-            var reverseIndex = ReverseLookupBuilder.Build(decisions);
-
-            var scanDiagnostics = inventory.DiscoveryDiagnostics.AddRange(cardScan.DiscoveryDiagnostics);
-            var completeness = new ScanCompleteness(
-                IsProviderDiscoveryComplete: inventory.IsProviderDiscoveryComplete,
-                IsResourceCoverageComplete: inventory.IsResourceCoverageComplete,
-                IsCardDiscoveryComplete: cardScan.IsDiscoveryComplete && cardScan.Counts.Failed == 0,
-                IncompleteResourceCoverageArchiveCount: inventory.IncompleteResourceCoverageArchiveCount);
-
-            var isFullyComplete = completeness.IsProviderDiscoveryComplete
-                && completeness.IsResourceCoverageComplete
-                && completeness.IsCardDiscoveryComplete;
-
-            var completionState = isFullyComplete
-                ? ScanCompletionState.Completed
-                : ScanCompletionState.Partial;
-
-            return new ScanSnapshot(
-                ScanId: scanId,
-                CompletedAtUtc: DateTimeOffset.UtcNow,
-                Scope: scope,
-                CompletionState: completionState,
-                ModFileCounts: inventory.Counts,
-                CardFileCounts: cardScan.Counts,
-                ModFiles: inventory.Files,
-                CardFiles: cardScan.Files,
-                Decisions: decisions,
-                ReverseIndex: reverseIndex,
-                ScanDiagnostics: scanDiagnostics,
-                Completeness: completeness);
+            finally
+            {
+                publisher.Stop();
+            }
         }, cancellationToken);
     }
 

@@ -18,7 +18,7 @@ namespace ZipModLens.Wpf.ViewModels;
 public partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly ScanSessionController _scanController = new();
-    private long _lastProgressTickMs;
+    private long _uiScanGeneration;
 
     [ObservableProperty]
     private string _gameRoot = string.Empty;
@@ -270,23 +270,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var generation = Interlocked.Increment(ref _uiScanGeneration);
         ScanError = null;
         IsScanning = true;
         IsShowingPreviousCompletedSnapshot = false;
         ScanStatusBanner = "Scanning...";
         ProgressText = "Starting scan...";
-        _lastProgressTickMs = 0;
 
         var progress = new Progress<ScanProgress>(p =>
         {
-            var now = Environment.TickCount64;
-            if (p.Processed == 0 || p.Processed == p.Total || now - _lastProgressTickMs >= 50)
+            if (Volatile.Read(ref _uiScanGeneration) != generation || !IsScanning)
             {
-                _lastProgressTickMs = now;
-                ProgressText = p.Total > 0
-                    ? $"{p.Phase}: {p.Processed} / {p.Total}"
-                    : p.Phase;
+                return;
             }
+
+            ProgressText = p.Total > 0
+                ? $"{p.Phase}: {p.Processed} / {p.Total}"
+                : p.Phase;
         });
 
         var outcome = await _scanController.StartScanAsync(scope, progress);
