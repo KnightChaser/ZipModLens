@@ -201,10 +201,10 @@ public sealed class WindowsIntegrationAndScaleTests : IDisposable
 
         using var controller = new ScanSessionController();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var progress = new Progress<ScanProgress>(_ => started.TrySetResult());
+        var progress = new DirectProgress<ScanProgress>(_ => started.TrySetResult());
 
         var scanTask = controller.StartScanAsync(ScanCoordinator.CreateScopeFromGameRoot(_gameRoot), progress);
-        await Task.WhenAny(started.Task, Task.Delay(500));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var sw = Stopwatch.StartNew();
         await controller.CancelAsync();
@@ -213,6 +213,11 @@ public sealed class WindowsIntegrationAndScaleTests : IDisposable
 
         _output.WriteLine($"T22 Cancellation latency: {sw.ElapsedMilliseconds} ms (state={outcome.State})");
         Assert.True(sw.ElapsedMilliseconds < 2000, $"Cancellation took too long: {sw.ElapsedMilliseconds} ms");
+    }
+
+    private sealed class DirectProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 
     [PrivateSampleFact]

@@ -73,7 +73,7 @@ public sealed class ScanSessionControllerTests : IDisposable
         Assert.Equal(ScanCompletionState.Completed, firstOutcome.State);
 
         var secondTask = controller.StartScanAsync(scope);
-        await startedSecond.Task;
+        await startedSecond.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await controller.CancelAsync();
         var secondOutcome = await secondTask;
 
@@ -105,7 +105,7 @@ public sealed class ScanSessionControllerTests : IDisposable
 
         var scope = ScanCoordinator.CreateScopeFromGameRoot(_tempRoot);
         var firstTask = controller.StartScanAsync(scope);
-        await firstStarted.Task;
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         // Immediately start a second scan without manual cancel
         var secondOutcome = await controller.StartScanAsync(scope);
