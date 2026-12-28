@@ -103,6 +103,13 @@ public static class DependencyResolver
                         : $"Verified match: provider '{provider.RelativePath}' supplies ({reference.CategoryNo}, {reference.Slot}).");
             }
 
+            // Check applicable migration hints before asserting MissingResource or Indeterminate
+            // (handles same-GUID slot migrations and cross-mod slot migrations where the old GUID is still present).
+            if (TryCreateMigrationDecision(inventory, cardRelativePath, reference, isModScanComplete, guidPresent: true) is { } migrationDecision)
+            {
+                return migrationDecision;
+            }
+
             var categoryComplete = provider.Coverage.IsCategoryComplete(reference.CategoryNo);
             if (!isModScanComplete)
             {
@@ -169,41 +176,9 @@ public static class DependencyResolver
         }
 
         // Rule 4: Applicable migration hints (never follow or rewrite in v0.1.0).
-        var applicableMigrations = inventory.GetMigrationsForOldGuid(reference.NormalizedModId)
-            .Where(m => IsMigrationApplicable(m.Hint, reference))
-            .ToList();
-
-        if (applicableMigrations.Count > 0)
+        if (TryCreateMigrationDecision(inventory, cardRelativePath, reference, isModScanComplete, guidPresent: false) is { } missingGuidMigration)
         {
-            var evidencePaths = applicableMigrations
-                .Select(static m => m.Provider.RelativePath)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(static p => p, StringComparer.Ordinal)
-                .ToImmutableArray();
-
-            var hasExactMatch = applicableMigrations.Any(static m => !m.Hint.HasUnresolvedCategory);
-            var codesBuilder = ImmutableArray.CreateBuilder<DiagnosticCode>();
-            if (!hasExactMatch)
-            {
-                codesBuilder.Add(DiagnosticCode.UnresolvedMigrationCategory);
-            }
-
-            if (!isModScanComplete)
-            {
-                codesBuilder.Add(DiagnosticCode.IncompleteScan);
-            }
-
-            return new ReferenceDecision(
-                cardRelativePath,
-                reference,
-                ReferenceOutcome.MigrationCandidate,
-                IsProvisional: !isModScanComplete,
-                EvidenceProviderPaths: evidencePaths,
-                DiagnosticCodes: codesBuilder.ToImmutable(),
-                Explanation: hasExactMatch
-                    ? $"GUID '{reference.NormalizedModId}' is absent, but migration metadata in {evidencePaths.Length} eligible provider(s) applies."
-                    : $"GUID '{reference.NormalizedModId}' is absent, and migration metadata with an unresolved symbolic category may apply.");
+            return missingGuidMigration;
         }
 
         // Rule 5: MissingMod requires complete provider discovery.
@@ -229,13 +204,84 @@ public static class DependencyResolver
             Explanation: $"No provider found for GUID '{reference.NormalizedModId}', but provider discovery is incomplete.");
     }
 
+    private static ReferenceDecision? TryCreateMigrationDecision(
+        ModInventory inventory,
+        string cardRelativePath,
+        ResourceReference reference,
+        bool isModScanComplete,
+        bool guidPresent)
+    {
+        var applicableMigrations = inventory.GetMigrationsForOldGuid(reference.NormalizedModId)
+            .Where(m => IsMigrationApplicable(m.Hint, reference))
+            .ToList();
+
+        if (applicableMigrations.Count == 0)
+        {
+            return null;
+        }
+
+        var evidencePaths = applicableMigrations
+            .Select(static m => m.Provider.RelativePath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static p => p, StringComparer.Ordinal)
+            .ToImmutableArray();
+
+        var hasResolvedMatch = applicableMigrations.Any(static m => !m.Hint.HasUnresolvedCategory);
+        var hasStripAll = applicableMigrations.Any(static m => m.Hint.Type == MigrationType.StripAll);
+        var hasReplacement = applicableMigrations.Any(static m => m.Hint.Type is MigrationType.Migrate or MigrationType.MigrateAll);
+        var isAmbiguous = applicableMigrations.Count > 1;
+
+        var codesBuilder = ImmutableArray.CreateBuilder<DiagnosticCode>();
+        if (!hasResolvedMatch)
+        {
+            codesBuilder.Add(DiagnosticCode.UnresolvedMigrationCategory);
+        }
+
+        if (!isModScanComplete)
+        {
+            codesBuilder.Add(DiagnosticCode.IncompleteScan);
+        }
+
+        var subject = guidPresent
+            ? $"Slot ({reference.CategoryNo}, {reference.Slot}) for GUID '{reference.NormalizedModId}' is absent"
+            : $"GUID '{reference.NormalizedModId}' is absent";
+
+        string explanation;
+        if (isAmbiguous)
+        {
+            explanation = $"{subject}, and {applicableMigrations.Count} applicable migration rules across {evidencePaths.Length} eligible provider(s) match (ambiguous migration evidence preserved; not executed).";
+        }
+        else if (hasStripAll && !hasReplacement)
+        {
+            explanation = $"{subject}, and StripAll migration metadata in {evidencePaths.Length} eligible provider(s) marks this GUID for stripping rather than resource replacement.";
+        }
+        else if (!hasResolvedMatch)
+        {
+            explanation = $"{subject}, and migration metadata with an unresolved symbolic category for slot {reference.Slot} may apply.";
+        }
+        else
+        {
+            explanation = $"{subject}, and applicable migration metadata in {evidencePaths.Length} eligible provider(s) matches.";
+        }
+
+        return new ReferenceDecision(
+            cardRelativePath,
+            reference,
+            ReferenceOutcome.MigrationCandidate,
+            IsProvisional: !isModScanComplete,
+            EvidenceProviderPaths: evidencePaths,
+            DiagnosticCodes: codesBuilder.ToImmutable(),
+            Explanation: explanation);
+    }
+
     private static bool IsMigrationApplicable(MigrationHint hint, ResourceReference reference) =>
         hint.Type switch
         {
             MigrationType.MigrateAll or MigrationType.StripAll => true,
             MigrationType.Migrate =>
-                (hint.ResolvedCategoryNo == reference.CategoryNo && hint.IdOld == reference.Slot)
-                || hint.HasUnresolvedCategory,
+                hint.IdOld == reference.Slot
+                && (hint.ResolvedCategoryNo == reference.CategoryNo || hint.HasUnresolvedCategory),
             _ => false
         };
 

@@ -149,6 +149,210 @@ public sealed class DependencyResolverTests
         Assert.Equal(ReferenceOutcome.MissingMod, decision.Outcome);
     }
 
+    [Fact]
+    public void ResolveSingle_ExactMatchTakesPrecedenceOverMigration()
+    {
+        var provider = MakeProvider(
+            "mods/mod.zipmod",
+            "com.example.mod",
+            keys: [new(240, 10), new(240, 20)],
+            migrations:
+            [
+                new MigrationHint(MigrationType.Migrate, "com.example.mod", "com.example.mod", "240", 240, 10, 20)
+            ]);
+        var inv = MakeInventory([provider], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.example.mod", "com.example.mod", 240, 10, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.Resolved, decision.Outcome);
+        Assert.False(decision.IsProvisional);
+        Assert.Single(decision.EvidenceProviderPaths, "mods/mod.zipmod");
+    }
+
+    [Fact]
+    public void ResolveSingle_SameGuidSlotMigration_ReturnsMigrationCandidate()
+    {
+        var provider = MakeProvider(
+            "mods/mod_v2.zipmod",
+            "com.example.mod",
+            keys: [new(240, 20)],
+            coverage: ListCoverage.CompleteEmpty,
+            migrations:
+            [
+                new MigrationHint(MigrationType.Migrate, "com.example.mod", "com.example.mod", "240", 240, 10, 20)
+            ]);
+        var inv = MakeInventory([provider], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.example.mod", "com.example.mod", 240, 10, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.MigrationCandidate, decision.Outcome);
+        Assert.False(decision.IsProvisional);
+        Assert.Single(decision.EvidenceProviderPaths, "mods/mod_v2.zipmod");
+        Assert.Empty(decision.DiagnosticCodes);
+    }
+
+    [Fact]
+    public void ResolveSingle_MissingGuidWithMigration_ReturnsMigrationCandidate()
+    {
+        var provider = MakeProvider(
+            "mods/new.zipmod",
+            "com.new.mod",
+            keys: [new(247, 200)],
+            migrations:
+            [
+                new MigrationHint(MigrationType.MigrateAll, "com.old.mod", "com.new.mod", null, null, null, null)
+            ]);
+        var inv = MakeInventory([provider], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.old.mod", "com.old.mod", 247, 109, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.MigrationCandidate, decision.Outcome);
+        Assert.Single(decision.EvidenceProviderPaths, "mods/new.zipmod");
+    }
+
+    [Fact]
+    public void ResolveSingle_UnrelatedSlotMigration_DoesNotMatch()
+    {
+        var provider = MakeProvider(
+            "mods/mod.zipmod",
+            "com.example.mod",
+            keys: [new(240, 20)],
+            coverage: ListCoverage.CompleteEmpty,
+            migrations:
+            [
+                new MigrationHint(MigrationType.Migrate, "com.example.mod", "com.example.mod", "240", 240, 10, 20),
+                new MigrationHint(MigrationType.Migrate, "com.example.mod", "com.example.mod", "bo_top", null, 11, 21)
+            ]);
+        var inv = MakeInventory([provider], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.example.mod", "com.example.mod", 240, 99, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.MissingResource, decision.Outcome);
+    }
+
+    [Fact]
+    public void ResolveSingle_UnrelatedCategoryMigration_DoesNotMatch()
+    {
+        var provider = MakeProvider(
+            "mods/mod.zipmod",
+            "com.example.mod",
+            keys: [new(240, 20)],
+            coverage: ListCoverage.CompleteEmpty,
+            migrations:
+            [
+                new MigrationHint(MigrationType.Migrate, "com.example.mod", "com.example.mod", "247", 247, 10, 20)
+            ]);
+        var inv = MakeInventory([provider], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.example.mod", "com.example.mod", 240, 10, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.MissingResource, decision.Outcome);
+    }
+
+    [Fact]
+    public void ResolveSingle_NoMigrationWithCompleteCoverage_ReturnsMissingResource()
+    {
+        var provider = MakeProvider(
+            "mods/mod.zipmod",
+            "com.example.mod",
+            keys: [new(240, 1)],
+            coverage: ListCoverage.CompleteEmpty);
+        var inv = MakeInventory([provider], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.example.mod", "com.example.mod", 240, 2, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.MissingResource, decision.Outcome);
+        Assert.False(decision.IsProvisional);
+    }
+
+    [Fact]
+    public void ResolveSingle_IncompleteCoverage_DoesNotAssertMissingResource()
+    {
+        var provider = MakeProvider(
+            "mods/mod.zipmod",
+            "com.example.mod",
+            keys: [new(240, 1)],
+            coverage: new ListCoverage(CategoryCoverageState.Incomplete, ImmutableDictionary<int, CategoryCoverageState>.Empty));
+        var inv = MakeInventory([provider], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.example.mod", "com.example.mod", 240, 2, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.Indeterminate, decision.Outcome);
+        Assert.Contains(DiagnosticCode.IncompleteListCoverage, decision.DiagnosticCodes);
+    }
+
+    [Fact]
+    public void ResolveSingle_AmbiguousMigration_PreservesDiagnosticEvidence()
+    {
+        var p1 = MakeProvider(
+            "mods/new_a.zipmod",
+            "com.new.a",
+            migrations:
+            [
+                new MigrationHint(MigrationType.Migrate, "com.old.mod", "com.new.a", "240", 240, 10, 20)
+            ]);
+        var p2 = MakeProvider(
+            "mods/new_b.zipmod",
+            "com.new.b",
+            migrations:
+            [
+                new MigrationHint(MigrationType.Migrate, "com.old.mod", "com.new.b", "240", 240, 10, 30)
+            ]);
+        var inv = MakeInventory([p1, p2], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.old.mod", "com.old.mod", 240, 10, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.MigrationCandidate, decision.Outcome);
+        Assert.Equal<string>(["mods/new_a.zipmod", "mods/new_b.zipmod"], decision.EvidenceProviderPaths);
+        Assert.Contains("ambiguous", decision.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ResolveSingle_StripAllMigration_DistinguishesStrippingFromReplacement()
+    {
+        var provider = MakeProvider(
+            "mods/stripper.zipmod",
+            "com.stripper.mod",
+            migrations:
+            [
+                new MigrationHint(MigrationType.StripAll, "com.deprecated.mod", null, null, null, null, null)
+            ]);
+        var inv = MakeInventory([provider], isComplete: true);
+
+        var decision = DependencyResolver.ResolveSingle(
+            inv,
+            "chara/c.png",
+            new ResourceReference("com.deprecated.mod", "com.deprecated.mod", 240, 1, null, null, 0));
+
+        Assert.Equal(ReferenceOutcome.MigrationCandidate, decision.Outcome);
+        Assert.Contains("StripAll", decision.Explanation, StringComparison.Ordinal);
+        Assert.Single(decision.EvidenceProviderPaths, "mods/stripper.zipmod");
+    }
+
     private static ModProvider MakeProvider(
         string relativePath,
         string guid,
