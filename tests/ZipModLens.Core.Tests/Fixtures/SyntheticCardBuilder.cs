@@ -1,5 +1,8 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
+using MessagePack;
+using ZipModLens.Core.Readers;
 
 namespace ZipModLens.Core.Tests.Fixtures;
 
@@ -40,5 +43,106 @@ internal static class SyntheticCardBuilder
 
         var crc = crcOverride ?? [0x00, 0x00, 0x00, 0x00];
         stream.Write(crc, 0, 4);
+    }
+
+    public static byte[] BuildHs2Card(
+        (string Name, string Version, byte[] Payload)[] blocks,
+        string marker = "【AIS_Chara】",
+        string loadVersion = "1.0.0",
+        int loadProductNo = 100,
+        int language = 0,
+        string userId = "user-id-variable-len",
+        string dataId = "data-id-variable-len-extra-chars",
+        bool reverseDirectoryOrder = false,
+        byte[]? trailingBytesAfterPayload = null)
+    {
+        var descriptors = new List<BlockDescriptor>(blocks.Length);
+        using var dataRegion = new MemoryStream();
+
+        foreach (var (name, version, payload) in blocks)
+        {
+            var pos = dataRegion.Position;
+            dataRegion.Write(payload, 0, payload.Length);
+            descriptors.Add(new BlockDescriptor(name, version, pos, payload.Length));
+        }
+
+        if (reverseDirectoryOrder)
+        {
+            descriptors.Reverse();
+        }
+
+        return BuildHs2CardFromRawDirectory(
+            descriptors,
+            dataRegion.ToArray(),
+            marker,
+            loadVersion,
+            loadProductNo,
+            language,
+            userId,
+            dataId,
+            trailingBytesAfterPayload);
+    }
+
+    public static byte[] BuildHs2CardFromRawDirectory(
+        IReadOnlyList<BlockDescriptor> descriptors,
+        byte[] dataRegion,
+        string marker = "【AIS_Chara】",
+        string loadVersion = "1.0.0",
+        int loadProductNo = 100,
+        int language = 0,
+        string userId = "user-123",
+        string dataId = "data-456",
+        byte[]? trailingBytesAfterPayload = null)
+    {
+        var blockHeaderBytes = EncodeBlockHeader(descriptors);
+
+        using var ms = new MemoryStream();
+        var png = BuildMinimalPng();
+        ms.Write(png, 0, png.Length);
+
+        using (var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
+        {
+            bw.Write(loadProductNo);
+            bw.Write(marker);
+            bw.Write(loadVersion);
+            bw.Write(language);
+            bw.Write(userId);
+            bw.Write(dataId);
+            bw.Write(blockHeaderBytes.Length);
+            bw.Write(blockHeaderBytes);
+            bw.Write((long)dataRegion.Length);
+            bw.Write(dataRegion);
+            if (trailingBytesAfterPayload is not null)
+            {
+                bw.Write(trailingBytesAfterPayload);
+            }
+        }
+
+        return ms.ToArray();
+    }
+
+    public static byte[] EncodeBlockHeader(IReadOnlyList<BlockDescriptor> descriptors)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+        writer.WriteMapHeader(1);
+        writer.Write("lstInfo");
+        writer.WriteArrayHeader(descriptors.Count);
+
+        foreach (var desc in descriptors)
+        {
+            writer.WriteMapHeader(4);
+            writer.Write("name");
+            writer.Write(desc.Name);
+            writer.Write("version");
+            writer.Write(desc.Version);
+            writer.Write("pos");
+            writer.Write(desc.Pos);
+            writer.Write("size");
+            writer.Write(desc.Size);
+        }
+
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
     }
 }
